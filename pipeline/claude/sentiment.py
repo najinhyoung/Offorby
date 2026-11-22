@@ -63,7 +63,7 @@ OUTPUT_SCHEMA = {
     "additionalProperties": False,
 }
 
-SOURCE_LABEL = {"gnews": "뉴스 제목", "youtube": "유튜브 댓글", "dc": "디시인사이드 글 제목"}
+SOURCE_LABEL = {"gnews": "뉴스 제목", "youtube": "유튜브 댓글", "ytnews": "유튜브 댓글(언론사 뉴스 영상)", "dc": "디시인사이드 글 제목"}
 KST = dt.timezone(dt.timedelta(hours=9))
 
 

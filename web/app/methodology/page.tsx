@@ -1,29 +1,23 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { GradeChip } from "@/components/ReputationBadge";
+import { GRADE_LABELS, gradeRange } from "@/lib/grade";
 
-// docs/methodology.md(v1)를 그대로 옮긴 정적 페이지. 문장을 바꾸려면 md를 먼저 고치고 여기에 반영한다.
+// docs/methodology.md(v2)를 그대로 옮긴 정적 페이지. 문장을 바꾸려면 md를 먼저 고치고 여기에 반영한다.
 export const metadata: Metadata = {
   title: "평판등급(준비 중) 산정 방법 — Offorby",
   description: "Offorby 평판등급이 어떤 자료로, 어떻게 계산되는지 설명합니다.",
 };
 
 const SOURCES: [string, string, string][] = [
-  ["뉴스(Google News)", "기사 제목", "50%"],
-  ["유튜브", "이름으로 검색된 영상의 댓글", "30%"],
+  ["뉴스(Google News)", "기사 제목", "40%"],
+  [
+    "뉴스 영상 댓글",
+    "언론사 유튜브 채널(KBS·MBC·SBS·JTBC·YTN·연합뉴스TV·채널A·MBN·TV조선) 뉴스 영상의 댓글",
+    "20%",
+  ],
+  ["유튜브(일반 채널)", "그 밖의 채널에서 이름으로 검색된 영상의 댓글", "20%"],
   ["커뮤니티(디시인사이드 정치 관련 갤러리)", "글 제목", "20%"],
-];
-
-const GRADES: [string, string][] = [
-  ["1등급", "90~100"],
-  ["2등급", "80~89"],
-  ["3등급", "70~79"],
-  ["4등급", "60~69"],
-  ["5등급", "50~59"],
-  ["6등급", "40~49"],
-  ["7등급", "30~39"],
-  ["8등급", "20~29"],
-  ["9등급", "10~19"],
-  ["10등급", "0~9"],
 ];
 
 const th = "border-b border-line px-3 py-2 text-left font-medium";
@@ -38,7 +32,7 @@ export default function MethodologyPage() {
 
       <header className="space-y-3">
         <h1 className="text-2xl font-bold">평판등급(준비 중) 산정 방법</h1>
-        <p className="text-sm text-muted">v1</p>
+        <p className="text-sm text-muted">v2</p>
         <p>
           Offorby의 평판등급은 <strong>인터넷에서 그 사람에 대해 오간 말의 분위기</strong>를 100점 점수와 10단계
           등급으로 요약한 것입니다. 사람이 손으로 매기지 않으며, 아래 절차가 매일 자동으로 돌아갑니다. 이 숫자는
@@ -50,7 +44,7 @@ export default function MethodologyPage() {
         <h2 id="h-sources" className="text-xl font-bold">
           1. 무엇을 보나
         </h2>
-        <p>세 곳에서 그 사람의 이름이 들어간 글을 모읍니다.</p>
+        <p>네 곳에서 그 사람의 이름이 들어간 글을 모읍니다.</p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[20rem] border-collapse text-sm">
             <thead>
@@ -77,6 +71,10 @@ export default function MethodologyPage() {
             </tbody>
           </table>
         </div>
+        <p>
+          포털 뉴스 기사에 달린 댓글은 해당 사이트가 자동 수집을 금지하고 있어 모으지 않습니다. 대신 같은 뉴스를 다룬
+          언론사 유튜브 영상의 댓글을 봅니다.
+        </p>
         <p>글 본문이나 댓글 원문은 판정 직후 지우고 저장하지 않습니다. 남기는 것은 건수와 판정 결과뿐입니다.</p>
       </section>
 
@@ -125,7 +123,10 @@ export default function MethodologyPage() {
         <h2 id="h-grade" className="text-xl font-bold">
           4. 등급
         </h2>
-        <p>점수를 10점 단위 절대 구간으로 나눕니다. 다른 사람과의 비교가 아니라 점수 자체로 정해집니다.</p>
+        <p>
+          점수를 10점 단위 절대 구간으로 나눠 S부터 F까지 10단계로 표시합니다. 다른 사람과의 비교가 아니라 점수 자체로
+          정해집니다.
+        </p>
         <table className="w-full max-w-xs border-collapse text-sm">
           <thead>
             <tr>
@@ -138,14 +139,17 @@ export default function MethodologyPage() {
             </tr>
           </thead>
           <tbody>
-            {GRADES.map(([g, range]) => (
-              <tr key={g}>
-                <td className={td}>{g}</td>
-                <td className={td}>{range}</td>
+            {GRADE_LABELS.map((label, i) => (
+              <tr key={label}>
+                <td className={td}>
+                  <GradeChip grade={i + 1}>{label}</GradeChip>
+                </td>
+                <td className={td}>{gradeRange(i + 1)}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        <p>화면에서는 등급이 높을수록 빨간색, 낮을수록 파란색으로 표시합니다.</p>
         <p>
           28일 동안 판정된 글이 <strong>10건 미만</strong>이면 점수·등급을 내지 않고 &quot;데이터 부족&quot;으로
           표시합니다.
@@ -159,17 +163,22 @@ export default function MethodologyPage() {
         <ul className="list-disc space-y-1 pl-6">
           <li>
             뉴스 제목은 정치인끼리의 공방이 많아 &quot;A가 B를 비판&quot;이라는 제목이 B의 부정으로 집계됩니다. 뉴스
-            비중을 절반으로 둔 이유 중 하나입니다.
+            제목 비중을 40%로 제한한 이유 중 하나입니다.
           </li>
           <li>
-            유튜브 댓글은 영상 주제와 무관한 글이 많습니다. AI가 &quot;그 사람 얘기가 아님&quot;으로 걸러내지만 완벽하지
-            않습니다.
+            유튜브 댓글(뉴스 영상·일반 채널 모두)은 영상 주제와 무관한 글이 많습니다. AI가 &quot;그 사람 얘기가
+            아님&quot;으로 걸러내지만 완벽하지 않습니다.
           </li>
-          <li>커뮤니티는 정치 관련 갤러리 네 곳만 봅니다. 특정 성향이 과대 대표될 수 있어 비중을 가장 낮게 뒀습니다.</li>
+          <li>커뮤니티는 정치 관련 갤러리 네 곳만 봅니다. 특정 성향이 과대 대표될 수 있어 비중을 20%로 제한했습니다.</li>
           <li>동명이인은 구분하지 못합니다.</li>
+          <li>표본이 적으면 50점 쪽으로 당기는 방식이라, 현재는 대부분이 B+~C 구간에 모입니다.</li>
           <li>
             방법은 바뀔 수 있으며, 바뀌면 이 문서와 <code className="rounded bg-card px-1">method_version</code>을 함께
             올립니다.
+          </li>
+          <li>
+            v2(2026-11-22): 등급 표기를 1~10등급에서 S~F로 변경, 뉴스 영상 댓글 출처 추가, 출처 비중 조정(뉴스 50→40,
+            유튜브 30→뉴스 영상 20 + 일반 20).
           </li>
         </ul>
       </section>

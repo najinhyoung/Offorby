@@ -1,14 +1,16 @@
 """YouTube Data API v3로 인물별 영상 수·조회수·댓글 수를 집계해 일일 스냅샷(jsonl)으로 저장한다. 계약: docs/stage2_spec.md
 
-호출(인물 1명 ≈ 104 unit):
+호출(인물 1명 ≈ 107 unit):
   search.list(q=query_name, type=video, publishedAfter=창 시작, regionCode=KR, relevanceLanguage=ko, order=date, maxResults=50) 100 unit
   → videos.list(part=statistics, 최대 50 id) 1 unit
   → commentThreads.list(videoId, maxResults=100, order=relevance, textFormat=plainText) 1 unit × 댓글 많은 상위 3개 영상
+    (언론사 채널 NEWS_CHANNELS 영상 상위 3개 → source ytnews, 그 밖의 채널 상위 3개 → source youtube; 서로 겹치지 않음)
 일 쿼터 예산 YOUTUBE_DAILY_UNITS(기본 9000)를 넘기기 전에 남은 인물을 건너뛴다.
 순환(YOUTUBE_ROTATE, 기본 80): 대통령은 매일, 의원은 sample_rank 순으로 80명씩 묶어 날짜에 따라 번갈아 수집한다
 (299명 → 4묶음 → 4일 주기). 순환 대상의 수집 창은 주기만큼 늘려(--since-hours × 주기) 빠진 날을 덮는다. 0이면 순환 없음.
 
-- 출력: pipeline/out/mentions_youtube_YYYYMMDD.jsonl → mentions_daily (youtube/videos, youtube/views, youtube/comments; detail에 video_ids = 공개 식별자)
+- 출력: pipeline/out/mentions_youtube_YYYYMMDD.jsonl → mentions_daily (youtube/videos·views·comments = 전체 영상, ytnews/videos·comments = 언론사 영상;
+  detail에 video_ids = 공개 식별자). 한 파일에 source 두 종류가 들어가며 load_snapshot.py --keys snapshot_date,source 가 둘 다 처리한다.
 - 댓글 텍스트는 감성 입력(pipeline/tmp/)에만 넣고 어디에도 저장하지 않는다(CLAUDE.md 규칙 7)
 - YOUTUBE_API_KEY 없으면 경고 후 종료 코드 0
 
@@ -26,6 +28,19 @@ import urllib.parse
 import collect_common as cc
 
 SOURCE = "youtube"
+NEWS_SOURCE = "ytnews"  # 언론사 유튜브 채널 뉴스 영상의 댓글(포털 뉴스 댓글은 robots.txt 금지라 이것으로 대체)
+# 언론사 채널 ID(2026-11-22 각 채널 페이지에서 확인). 검색 결과 영상의 channelId가 여기 있으면 ytnews로 분류한다.
+NEWS_CHANNELS = {
+    "UCcQTRi69dsVYHN3exePtZ1A": "KBS News",
+    "UCF4Wxdo3inmxP-Y59wXDsFw": "MBCNEWS",
+    "UCkinYTS9IHqOEwR1Sze2JTw": "SBS 뉴스",
+    "UCsU-I-vHLiaMfV_ceaYz5rQ": "JTBC News",
+    "UChlgI3UHCOnwUGzWzbJ3H5w": "YTN",
+    "UCTHCOPwqNfZ0uiKOvFyhGwg": "연합뉴스TV",
+    "UCfq4V1DAuaojnr2ryvWNysw": "채널A News",
+    "UCG9aFJTZ-lMCHAiO1KJsirg": "MBN News",
+    "UCWlV3Lz_55UaX4JsMj-z__Q": "뉴스TVCHOSUN",
+}
 API = "https://www.googleapis.com/youtube/v3/"
 COST = {"search": 100, "videos": 1, "commentThreads": 1}
 
@@ -59,23 +74,10 @@ def api_error_reason(e: urllib.error.HTTPError) -> str:
         return ""
 
 
-def collect_person(yt: YouTube, target: dict, start_iso: str, n_comment_videos: int) -> tuple[dict, list[str], list[str]]:
-    """(집계, video_ids, 댓글 텍스트 목록)."""
-    found = yt.call("search", part="id", q=target["query_name"], type="video", publishedAfter=start_iso,
-                    regionCode="KR", relevanceLanguage="ko", maxResults=50, order="date")
-    video_ids = [it["id"]["videoId"] for it in found.get("items", []) if it.get("id", {}).get("videoId")]
-    stats: dict[str, dict] = {}
-    if video_ids:
-        res = yt.call("videos", part="statistics", id=",".join(video_ids[:50]), maxResults=50)
-        for v in res.get("items", []):
-            stats[v["id"]] = v.get("statistics", {})
-    views = sum(int(s.get("viewCount", 0) or 0) for s in stats.values())
-    comments = sum(int(s.get("commentCount", 0) or 0) for s in stats.values())
-
-    # 댓글 많은 영상 상위 N개의 최상위 댓글만 감성 입력으로(댓글 비활성 403은 건너뜀)
-    ranked = sorted(((int(s.get("commentCount", 0) or 0), vid) for vid, s in stats.items()), reverse=True)
+def top_comments(yt: YouTube, ranked: list[tuple[int, str]], n_videos: int) -> list[str]:
+    """댓글 많은 순 (댓글수, video_id) 목록에서 상위 n_videos개 영상의 최상위 댓글 텍스트(댓글 비활성 403은 건너뜀)."""
     texts: list[str] = []
-    for n, vid in ranked[:n_comment_videos]:
+    for n, vid in ranked[:n_videos]:
         if n <= 0:
             break
         try:
@@ -87,7 +89,44 @@ def collect_person(yt: YouTube, target: dict, start_iso: str, n_comment_videos: 
             raise
         for th in res.get("items", []):
             texts.append(th.get("snippet", {}).get("topLevelComment", {}).get("snippet", {}).get("textDisplay", ""))
-    return {"videos": len(video_ids), "views": views, "comments": comments}, video_ids, texts
+    return texts
+
+
+def collect_person(yt: YouTube, target: dict, start_iso: str, n_comment_videos: int) -> dict:
+    """한 인물의 검색 결과를 언론사 채널(NEWS_CHANNELS)과 그 밖으로 나눠 집계한다.
+    반환 {"all": 전체 집계, "video_ids": [...], "news": 언론사 영상 집계, "news_video_ids": [...],
+          "texts": 언론사 외 채널 댓글(source youtube), "news_texts": 언론사 채널 댓글(source ytnews)}"""
+    found = yt.call("search", part="snippet", q=target["query_name"], type="video", publishedAfter=start_iso,
+                    regionCode="KR", relevanceLanguage="ko", maxResults=50, order="date")
+    channel_of: dict[str, str] = {}
+    for it in found.get("items", []):
+        vid = it.get("id", {}).get("videoId")
+        if vid:
+            channel_of[vid] = it.get("snippet", {}).get("channelId", "")
+    video_ids = list(channel_of)
+    stats: dict[str, dict] = {}
+    if video_ids:
+        res = yt.call("videos", part="statistics", id=",".join(video_ids[:50]), maxResults=50)
+        for v in res.get("items", []):
+            stats[v["id"]] = v.get("statistics", {})
+
+    def n_comments(vid: str) -> int:
+        return int(stats.get(vid, {}).get("commentCount", 0) or 0)
+
+    news_ids = [v for v in video_ids if channel_of[v] in NEWS_CHANNELS]
+    other_ids = [v for v in video_ids if channel_of[v] not in NEWS_CHANNELS]
+    views = sum(int(st.get("viewCount", 0) or 0) for st in stats.values())
+    # 댓글 많은 영상 상위 N개씩: 언론사 채널 → ytnews, 그 밖 → youtube (서로 겹치지 않음)
+    texts = top_comments(yt, sorted(((n_comments(v), v) for v in other_ids), reverse=True), n_comment_videos)
+    news_texts = top_comments(yt, sorted(((n_comments(v), v) for v in news_ids), reverse=True), n_comment_videos)
+    return {
+        "all": {"videos": len(video_ids), "views": views, "comments": sum(n_comments(v) for v in video_ids)},
+        "video_ids": video_ids,
+        "news": {"videos": len(news_ids), "comments": sum(n_comments(v) for v in news_ids)},
+        "news_video_ids": news_ids,
+        "texts": texts,
+        "news_texts": news_texts,
+    }
 
 
 def rotate_targets(targets: list[dict], per_day: int, snapshot_date: str) -> tuple[list[dict], int, int]:
@@ -124,7 +163,7 @@ def main() -> None:
     start_daily = cc.to_utc_iso(cc.window_start(args.since_hours))
     start_rotated = cc.to_utc_iso(cc.window_start(args.since_hours * cycle_days))
     yt = YouTube(key, args.units)
-    per_person = COST["search"] + COST["videos"] + COST["commentThreads"] * args.comment_videos
+    per_person = COST["search"] + COST["videos"] + COST["commentThreads"] * args.comment_videos * 2  # 일반 + 언론사 채널
     rot = f"순환 {slice_idx + 1}/{cycle_days}묶음(의원 {args.rotate}명/일, 창 {args.since_hours * cycle_days:g}h)" if cycle_days > 1 else "순환 없음"
     print(f"{snapshot_date}: 대상 {len(targets)}/{len(all_targets)}명 (limit {limit}, {rot}), 창 {start_daily} 이후, 예산 {args.units} unit (≈{per_person}/명)")
 
@@ -136,7 +175,7 @@ def main() -> None:
             continue
         try:
             daily = t["role"] == "대통령" or cycle_days == 1
-            agg, video_ids, texts = collect_person(yt, t, start_daily if daily else start_rotated, args.comment_videos)
+            res = collect_person(yt, t, start_daily if daily else start_rotated, args.comment_videos)
         except QuotaExceeded as e:
             print(f"  중단: {e}", file=sys.stderr)
             skipped.append(t["name"])
@@ -149,11 +188,18 @@ def main() -> None:
             print(f"  실패 {t['name']}({t['person_id']}): {msg}", file=sys.stderr)
             continue
         n_ok += 1
-        detail = {"window_hours": args.since_hours if daily else args.since_hours * cycle_days, "video_ids": video_ids}
+        window_hours = args.since_hours if daily else args.since_hours * cycle_days
+        agg, news = res["all"], res["news"]
+        detail = {"window_hours": window_hours, "video_ids": res["video_ids"]}
         for metric in ("videos", "views", "comments"):
             mention_rows.append(cc.mention_row(snapshot_date, t["person_id"], SOURCE, f"youtube/{metric}", agg[metric], detail))
-        sentiment_rows.extend(cc.make_sentiment_rows(t, SOURCE, texts))
-        print(f"  {t['name']} ({t['role']}): 영상 {agg['videos']}, 조회 {agg['views']:,}, 댓글 {agg['comments']:,}, 감성 입력 {len(texts)}건")
+        news_detail = {"window_hours": window_hours, "video_ids": res["news_video_ids"]}
+        for metric in ("videos", "comments"):
+            mention_rows.append(cc.mention_row(snapshot_date, t["person_id"], NEWS_SOURCE, f"ytnews/{metric}", news[metric], news_detail))
+        sentiment_rows.extend(cc.make_sentiment_rows(t, SOURCE, res["texts"]))
+        sentiment_rows.extend(cc.make_sentiment_rows(t, NEWS_SOURCE, res["news_texts"]))
+        print(f"  {t['name']} ({t['role']}): 영상 {agg['videos']}(언론사 {news['videos']}), 조회 {agg['views']:,}, 댓글 {agg['comments']:,}, "
+              f"감성 입력 일반 {len(res['texts'])} + 뉴스 영상 {len(res['news_texts'])}건")
 
     notes = [f"쿼터 사용 {yt.used}/{yt.budget} unit"]
     if skipped:

@@ -1,35 +1,59 @@
 import Link from "next/link";
+import { gradeLabelOf } from "@/lib/grade";
 import type { Score } from "@/lib/types";
 
-// 등급 색: 1~3 좋음(초록), 4~7 중간(회색), 8~10 나쁨(빨강). 라이트/다크 모두 대비 4.5:1 이상.
-function gradeTone(grade: number): string {
-  if (grade <= 3) return "border-green-300 bg-green-50 text-green-800 dark:border-green-800 dark:bg-green-950 dark:text-green-200";
-  if (grade <= 7) return "border-gray-300 bg-gray-100 text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100";
-  return "border-red-300 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200";
+// 등급 색: 높을수록 빨강, 낮을수록 파랑(10단계). 색은 여기 한 곳에서만 정한다.
+// 라이트는 등급이 중앙(B+/B)에서 멀어질수록 배경이 진해지고, 다크는 멀어질수록 배경이 밝아진다.
+// 양 끝(S, F)은 채운 배경. 글자/배경 대비는 라이트·다크 모두 4.5:1 이상.
+const GRADE_TONES = [
+  /* S   */ "border-red-700 bg-red-700 text-white dark:border-red-400 dark:bg-red-400 dark:text-red-950",
+  /* AAA */ "border-red-400 bg-red-300 text-red-950 dark:border-red-600 dark:bg-red-700 dark:text-white",
+  /* AA  */ "border-red-300 bg-red-200 text-red-900 dark:border-red-700 dark:bg-red-800 dark:text-red-50",
+  /* A   */ "border-red-300 bg-red-100 text-red-800 dark:border-red-800 dark:bg-red-900 dark:text-red-100",
+  /* B+  */ "border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-200",
+  /* B   */ "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200",
+  /* C+  */ "border-blue-300 bg-blue-100 text-blue-800 dark:border-blue-800 dark:bg-blue-900 dark:text-blue-100",
+  /* C   */ "border-blue-300 bg-blue-200 text-blue-900 dark:border-blue-700 dark:bg-blue-800 dark:text-blue-50",
+  /* D   */ "border-blue-400 bg-blue-300 text-blue-950 dark:border-blue-600 dark:bg-blue-700 dark:text-white",
+  /* F   */ "border-blue-700 bg-blue-700 text-white dark:border-blue-400 dark:bg-blue-400 dark:text-blue-950",
+] as const;
+
+/** grade 숫자(1=S … 10=F)에 해당하는 배지 색 클래스. 범위를 벗어나면 가까운 끝 단계. */
+export function gradeTone(grade: number): string {
+  return GRADE_TONES[Math.min(10, Math.max(1, Math.round(grade))) - 1];
+}
+
+const PILL = "inline-flex shrink-0 items-center rounded border px-2 py-0.5 text-xs";
+
+/** 색 배지 하나(글자 등급만). /methodology 등급 표에서도 쓴다. */
+export function GradeChip({ grade, children }: { grade: number; children: React.ReactNode }) {
+  return <span className={`${PILL} font-bold ${gradeTone(grade)}`}>{children}</span>;
 }
 
 const LABEL = "평판등급(준비 중)";
 
-/** 최신 점수가 있으면 "N등급 · 점수 xx.x · 표본 n건", 없으면 "데이터 부족 (표본 n건)". compact는 목록 카드용(한 줄). */
+/** 최신 점수가 있으면 "B+ · 점수 xx.x · 표본 n건", 없으면 "데이터 부족 (표본 n건)". compact는 목록 카드용(글자 등급만). */
 export function ReputationBadge({ score, compact = false }: { score: Score | undefined; compact?: boolean }) {
   const hasGrade = score?.grade != null && score.score != null;
   const grade = hasGrade ? (score!.grade as number) : null;
+  const label = grade !== null ? (score!.grade_label ?? gradeLabelOf(grade)) : null;
 
-  const valueText = hasGrade
-    ? `${grade}등급 · 점수 ${(score!.score as number).toFixed(1)} · 표본 ${score!.n_samples}건`
-    : score
-      ? `데이터 부족 (표본 ${score.n_samples}건)`
-      : "데이터 부족";
+  const valueText =
+    grade !== null && label !== null
+      ? `${label} · 점수 ${(score!.score as number).toFixed(1)} · 표본 ${score!.n_samples}건`
+      : score
+        ? `데이터 부족 (표본 ${score.n_samples}건)`
+        : "데이터 부족";
 
   const pill = (
     <span
-      className={`inline-flex shrink-0 items-center rounded border px-2 py-0.5 text-xs ${
-        grade !== null ? `font-bold ${gradeTone(grade)}` : "border-dashed border-line text-muted"
+      className={`${PILL} ${
+        grade !== null && label !== null ? `font-bold ${gradeTone(grade)}` : "border-dashed border-line text-muted"
       }`}
       title={`${LABEL}: ${valueText}${score ? ` (${score.snapshot_date} 기준)` : ""}`}
       aria-label={`${LABEL} ${valueText}`}
     >
-      {compact && grade !== null ? `${grade}등급` : valueText}
+      {compact && label !== null ? label : valueText}
     </span>
   );
 

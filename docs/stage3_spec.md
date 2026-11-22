@@ -73,3 +73,16 @@ CLI: `python pipeline/python/score.py [--date YYYY-MM-DD] [--dry-run] [--top 20]
 2. DDL 006 사용자 승인 → 적용. `score.py` 실행 → 적재 승인 → `v_latest_scores` 확인.
 3. 로컬 `npm run dev`로 카드·상세·`/methodology` 확인.
 4. 커밋·푸시 → 다음 스케줄에서 `scores` 행 추가 확인.
+
+## v2 변경 (2026-11-22, 사용자 확인)
+- **등급 표기**: 숫자 등급 1~10을 글자 등급으로 표시. 구간은 그대로.
+  `1→S, 2→AAA, 3→AA, 4→A, 5→B+, 6→B, 7→C+, 8→C, 9→D, 10→F`
+  `scores.grade`(INT 1~10)는 정렬용으로 유지하고 **`scores.grade_label STRING`** 을 추가한다(DDL 007: 컬럼 추가 + 기존 행 backfill + `v_latest_scores`에 컬럼 추가). score.py 출력에도 `grade_label`.
+- **색**: 높을수록 빨강, 낮을수록 파랑(10단계). 데이터 부족은 지금처럼 점선 회색.
+- **새 소스 `ytnews`**(뉴스 영상 댓글): 네이버 뉴스·댓글 API는 robots.txt `Disallow: /`라 수집하지 않는다. 대신 `collect_youtube.py`가
+  검색 결과 영상을 채널로 나눠, 언론사 채널(`NEWS_CHANNELS` 상수 9곳: KBS News, MBCNEWS, SBS 뉴스, JTBC News, YTN, 연합뉴스TV, 채널A News, MBN News, 뉴스TVCHOSUN)
+  영상 중 댓글 많은 상위 3개의 댓글을 `source='ytnews'`, 그 밖의 채널 상위 3개를 `source='youtube'`로 감성 입력에 넣는다. 추가 검색 없음(인물당 ≈107 unit).
+  `mentions_daily`: 기존 `youtube/videos·views·comments`(전체 영상 기준)는 유지, `ytnews/videos`, `ytnews/comments` 추가.
+  → **`youtube` 감성의 뜻이 "전체 채널"에서 "언론사 외 채널"로 바뀐다**(2026-11-22 이후 수집분).
+- **소스 가중치**: `gnews 0.4, ytnews 0.2, youtube 0.2, dc 0.2`. `METHOD_VERSION = "v2"`.
+- 화면: `Score`에 `grade_label` 추가, 배지·목록·상세·`/methodology`를 글자 등급과 새 색으로. 정렬은 계속 `grade` 숫자 기준.

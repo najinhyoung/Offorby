@@ -1,10 +1,11 @@
 """sentiment_daily(최근 28일)로 인물별 100점 점수·10단계 등급을 계산해 일일 스냅샷(jsonl)으로 저장한다. 계약: docs/stage3_spec.md
 
-방법(v1, 공개 설명은 docs/methodology.md):
+방법(v2, 공개 설명은 docs/methodology.md):
   소스별 순감성 NET_s = clamp( Σ_d w_d·(n_pos−n_neg)·f_d / (Σ_d w_d·n_d + PRIOR_K), −1, 1 )
     n_d = n_pos+n_neu+n_neg(대상 관련 건), f_d = clamp(intensity_avg,1,3)/2(강도), w_d = 0.5^((D−d)/HALF_LIFE)
     PRIOR_K가 분모에 더해져 표본이 적을수록 0(=50점)으로 수축.
   net = 소스 가중 평균(글이 있는 소스만, 가중치 재정규화) → score = 50 + 50·net → grade = clamp(10 − floor(score/10), 1, 10)
+  grade_label = S·AAA·AA·A·B+·B·C+·C·D·F (grade 1~10)
   n_samples(가중 없는 건수) < MIN_SAMPLES 이면 score·grade NULL(데이터 부족). 대상 전원(v_collect_targets)에 대해 행을 낸다.
 
 LLM 호출 없음(CLAUDE.md 규칙 3). 출력 pipeline/out/scores_YYYYMMDD.jsonl → scores 테이블(load_snapshot.py --append, 키 snapshot_date).
@@ -22,12 +23,14 @@ from collections import defaultdict
 
 from google.cloud import bigquery
 
-METHOD_VERSION = "v1"
+METHOD_VERSION = "v2"  # v2(2026-11-22): 글자 등급(S~F), ytnews 소스 추가, 소스 가중치 조정
 WINDOW_DAYS = 28
 HALF_LIFE_DAYS = 14
 PRIOR_K = 20
 MIN_SAMPLES = 10
-SOURCE_WEIGHT = {"gnews": 0.5, "youtube": 0.3, "dc": 0.2}
+SOURCE_WEIGHT = {"gnews": 0.4, "ytnews": 0.2, "youtube": 0.2, "dc": 0.2}
+# 숫자 등급(1=90~100 … 10=0~9) → 화면 표기. grade는 정렬용으로 계속 저장한다.
+GRADE_LABELS = {1: "S", 2: "AAA", 3: "AA", 4: "A", 5: "B+", 6: "B", 7: "C+", 8: "C", 9: "D", 10: "F"}
 
 KST = dt.timezone(dt.timedelta(hours=9))
 OUT_DIR = pathlib.Path(__file__).resolve().parents[1] / "out"
@@ -89,10 +92,12 @@ def score_person(rows: list[dict], day: dt.date) -> dict:
         "window_days": WINDOW_DAYS, "half_life_days": HALF_LIFE_DAYS, "prior_k": PRIOR_K, "min_samples": MIN_SAMPLES,
     }
     if n_samples < MIN_SAMPLES or wsum <= 0:
-        return {"score": None, "grade": None, "n_samples": n_samples, "n_eff": n_eff, "components": components}
+        return {"score": None, "grade": None, "grade_label": None, "n_samples": n_samples, "n_eff": n_eff, "components": components}
     net = sum(v["weight"] * v["net"] for v in sources.values()) / wsum
     score = round(50 + 50 * net, 1)
-    return {"score": score, "grade": grade_of(score), "n_samples": n_samples, "n_eff": n_eff, "components": components}
+    grade = grade_of(score)
+    return {"score": score, "grade": grade, "grade_label": GRADE_LABELS[grade], "n_samples": n_samples, "n_eff": n_eff,
+            "components": components}
 
 
 def main() -> None:
@@ -129,12 +134,12 @@ def main() -> None:
     for s in scored:
         grades[s[1]] += 1
     print(f"점수 있음 {len(scored)}명 / 데이터 부족 {len(out_rows) - len(scored)}명")
-    print("등급 분포: " + ", ".join(f"{g}등급 {grades[g]}" for g in sorted(grades)))
+    print("등급 분포: " + ", ".join(f"{GRADE_LABELS[g]} {grades[g]}" for g in sorted(grades)))
 
     def show(rows_: list) -> None:
         for score, grade, n, name, role, src in rows_:
             parts = " ".join(f"{s}:{v['net']:+.2f}({v['n']})" for s, v in sorted(src.items()))
-            print(f"  {grade:2d}등급 {score:5.1f}  {name}({role}) 표본 {n:3d} | {parts}")
+            print(f"  {GRADE_LABELS[grade]:>3} {score:5.1f}  {name}({role}) 표본 {n:3d} | {parts}")
     if scored:
         print(f"상위 {min(args.top, len(scored))}명:"); show(scored[:args.top])
         if len(scored) > args.top:

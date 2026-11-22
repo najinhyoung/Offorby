@@ -1,6 +1,7 @@
 import "server-only";
 import { BigQuery } from "@google-cloud/bigquery";
 import type { Member, President, Score } from "./types";
+import { gradeLabelOf } from "./grade";
 import { sampleMembers, samplePresident, sampleScores } from "./sample";
 
 // GCP_PROJECT / GCP_SA_KEY(서비스계정 JSON 문자열)가 없으면 로컬 개발용 가짜 데이터를 쓴다.
@@ -63,17 +64,22 @@ export async function getLatestScores(): Promise<Map<string, Score>> {
 async function queryScores(): Promise<Score[]> {
   try {
     const rows = await query<ScoreRow>(
-      `SELECT person_id, snapshot_date, score, grade, n_samples, n_eff FROM \`${project}.${dataset}.v_latest_scores\``,
+      `SELECT person_id, snapshot_date, score, grade, grade_label, n_samples, n_eff FROM \`${project}.${dataset}.v_latest_scores\``,
     );
-    return rows.map((r) => ({
-      person_id: r.person_id,
-      // BigQuery DATE는 {value: "YYYY-MM-DD"} 객체로 온다
-      snapshot_date: r.snapshot_date && typeof r.snapshot_date === "object" ? r.snapshot_date.value : (r.snapshot_date ?? ""),
-      score: r.score === null ? null : Number(r.score),
-      grade: r.grade === null ? null : Number(r.grade),
-      n_samples: Number(r.n_samples),
-      n_eff: r.n_eff === null ? null : Number(r.n_eff),
-    }));
+    return rows.map((r) => {
+      const grade = r.grade == null ? null : Number(r.grade);
+      return {
+        person_id: r.person_id,
+        // BigQuery DATE는 {value: "YYYY-MM-DD"} 객체로 온다
+        snapshot_date: r.snapshot_date && typeof r.snapshot_date === "object" ? r.snapshot_date.value : (r.snapshot_date ?? ""),
+        score: r.score == null ? null : Number(r.score),
+        grade,
+        // backfill 전 행은 grade_label이 NULL — grade 숫자로 채운다
+        grade_label: r.grade_label ?? gradeLabelOf(grade),
+        n_samples: Number(r.n_samples),
+        n_eff: r.n_eff == null ? null : Number(r.n_eff),
+      };
+    });
   } catch (e) {
     console.warn("v_latest_scores 조회 실패(뷰 미생성 또는 권한). 점수 없이 렌더합니다.", e);
     return [];

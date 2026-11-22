@@ -38,7 +38,8 @@ sentiment_daily (snapshot_date DATE, person_id STRING, source STRING,
                                                                         PARTITION BY snapshot_date CLUSTER BY person_id
 v_collect_targets  (위)
 ```
-- `source` 값: `gnews`, `youtube`, `dc`.
+- `source` 값: `gnews`, `youtube`, `dc`, `ytnews`(2026-11-22 추가: 언론사 유튜브 채널 뉴스 영상 댓글. 상세는 `docs/stage3_spec.md` "v2 변경").
+  2026-11-22 이후 `youtube` 감성은 언론사 외 채널 댓글만 뜻한다. `mentions_daily`의 `youtube/*`는 계속 전체 영상 기준, `ytnews/videos`·`ytnews/comments` 추가.
 - `metric` 값: `gnews/articles`, `youtube/videos`, `youtube/views`, `youtube/comments`, `dc/posts`, `dc/comments`.
   `detail`에는 집계 보조 정보만(예: 갤러리별 글 수, 영상 id 목록 **아님** — 원문·식별자 최소화. 영상 id는 공개 식별자라 허용).
 - DML `pipeline/sql/dml/merge_news.sql`: `INSERT INTO news SELECT ... FROM stg_news s WHERE snapshot_date = (오늘) AND NOT EXISTS (news.url = s.url)`.

@@ -10,7 +10,7 @@ const ALL = "전체";
 const SORTS = ["이름순", "등급순"] as const;
 type Sort = (typeof SORTS)[number];
 
-// 등급순: grade 오름차순(1이 위), NULL(데이터 부족)은 맨 뒤, 같은 등급은 score 내림차순, 그다음 이름.
+// 등급순: grade 숫자 오름차순(1=S가 위, 10=F가 아래), NULL(데이터 부족)은 맨 뒤, 같은 등급은 score 내림차순, 그다음 이름.
 function byGrade(scores: Record<string, Score>) {
   return (a: Member, b: Member) => {
     const sa = scores[a.member_code];

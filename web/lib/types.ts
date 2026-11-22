@@ -13,12 +13,13 @@ export type Member = {
   homepage: string | null;
 };
 
-// v_latest_scores 1행. person_id = members.member_code | 'PRESIDENT'. 표본 < 10이면 score·grade는 null(데이터 부족).
+// v_latest_scores 1행. person_id = members.member_code | 'PRESIDENT'. 표본 < 10이면 score·grade·grade_label은 null(데이터 부족).
 export type Score = {
   person_id: string;
   snapshot_date: string; // YYYY-MM-DD
   score: number | null; // 0~100
-  grade: number | null; // 1(좋음)~10(나쁨)
+  grade: number | null; // 1(S)~10(F). 정렬용 숫자
+  grade_label: string | null; // S, AAA, AA, A, B+, B, C+, C, D, F (lib/grade.ts)
   n_samples: number;
   n_eff: number | null;
 };

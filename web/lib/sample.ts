@@ -1,3 +1,4 @@
+import { gradeLabelOf } from "./grade";
 import type { Member, President, Score } from "./types";
 
 // 로컬 개발용 가짜 데이터. 실존 인물·정당이 아님.
@@ -40,12 +41,16 @@ const sampleScoreRows: [string, number | null, number | null, number, number | n
   ["SAMPLE006", 8.1, 10, 19, 12.4],
   ["SAMPLE007", null, null, 6, 4.2], // 표본 부족
   ["SAMPLE008", 50.0, 5, 10, 7.0],
+  ["SAMPLE009", 84.3, 2, 41, 27.8],
+  ["SAMPLE010", 36.9, 7, 58, 39.0],
+  ["SAMPLE011", 15.2, 9, 33, 21.7],
 ];
 export const sampleScores: Score[] = sampleScoreRows.map(([person_id, score, grade, n_samples, n_eff]) => ({
   person_id,
   snapshot_date: "2026-11-09",
   score,
   grade,
+  grade_label: gradeLabelOf(grade),
   n_samples,
   n_eff,
 }));
