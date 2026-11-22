@@ -1,11 +1,12 @@
 """sentiment_daily(최근 28일)로 인물별 100점 점수·10단계 등급을 계산해 일일 스냅샷(jsonl)으로 저장한다. 계약: docs/stage3_spec.md
 
-방법(v2, 공개 설명은 docs/methodology.md):
+방법(v3, 공개 설명은 docs/methodology.md):
   소스별 순감성 NET_s = clamp( Σ_d w_d·(n_pos−n_neg)·f_d / (Σ_d w_d·n_d + PRIOR_K), −1, 1 )
     n_d = n_pos+n_neu+n_neg(대상 관련 건), f_d = clamp(intensity_avg,1,3)/2(강도), w_d = 0.5^((D−d)/HALF_LIFE)
     PRIOR_K가 분모에 더해져 표본이 적을수록 0(=50점)으로 수축.
-  net = 소스 가중 평균(글이 있는 소스만, 가중치 재정규화) → score = 50 + 50·net → grade = clamp(10 − floor(score/10), 1, 10)
-  grade_label = S·AAA·AA·A·B+·B·C+·C·D·F (grade 1~10)
+  net = 소스 가중 평균(글이 있는 소스만, 가중치 재정규화) → score = 50 + 50·net
+  등급(v3): score ≥ 90/80/70 → S/AAA/AA(절대). score < 70인 사람들은 점수 순위 비율로
+    A 5% · B+ 10% · B 20% · C+ 30% · C 20% · D 10% · F 5% (상대). grade 1~10 = S·AAA·AA·A·B+·B·C+·C·D·F
   n_samples(가중 없는 건수) < MIN_SAMPLES 이면 score·grade NULL(데이터 부족). 대상 전원(v_collect_targets)에 대해 행을 낸다.
 
 LLM 호출 없음(CLAUDE.md 규칙 3). 출력 pipeline/out/scores_YYYYMMDD.jsonl → scores 테이블(load_snapshot.py --append, 키 snapshot_date).
@@ -13,6 +14,7 @@ LLM 호출 없음(CLAUDE.md 규칙 3). 출력 pipeline/out/scores_YYYYMMDD.jsonl
 환경변수: GCP_PROJECT, BQ_DATASET(기본 offorby), BQ_LOCATION(기본 asia-northeast3)
 """
 import argparse
+import bisect
 import datetime as dt
 import json
 import math
@@ -23,7 +25,7 @@ from collections import defaultdict
 
 from google.cloud import bigquery
 
-METHOD_VERSION = "v2"  # v2(2026-11-22): 글자 등급(S~F), ytnews 소스 추가, 소스 가중치 조정
+METHOD_VERSION = "v3"  # v2: 글자 등급(S~F)·ytnews·가중치 조정 / v3(2026-11-22): S·AAA·AA 절대, A~F 상대(순위 비율)
 WINDOW_DAYS = 28
 HALF_LIFE_DAYS = 14
 PRIOR_K = 20
@@ -31,6 +33,9 @@ MIN_SAMPLES = 10
 SOURCE_WEIGHT = {"gnews": 0.4, "ytnews": 0.2, "youtube": 0.2, "dc": 0.2}
 # 숫자 등급(1=90~100 … 10=0~9) → 화면 표기. grade는 정렬용으로 계속 저장한다.
 GRADE_LABELS = {1: "S", 2: "AAA", 3: "AA", 4: "A", 5: "B+", 6: "B", 7: "C+", 8: "C", 9: "D", 10: "F"}
+# 등급 1~3은 점수 절대 기준(이상). 그 아래(점수 < 70)는 점수 있는 사람들 안에서의 순위 비율로 나눈다(종 모양, 좌우 대칭).
+ABS_CUTS = [(1, 90.0), (2, 80.0), (3, 70.0)]
+REL_BANDS = [(4, 0.05), (5, 0.10), (6, 0.20), (7, 0.30), (8, 0.20), (9, 0.10), (10, 0.05)]  # (등급, 비율) 합 1.0
 
 KST = dt.timezone(dt.timedelta(hours=9))
 OUT_DIR = pathlib.Path(__file__).resolve().parents[1] / "out"
@@ -40,8 +45,35 @@ def clamp(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, x))
 
 
-def grade_of(score: float) -> int:
-    return int(clamp(10 - math.floor(score / 10), 1, 10))
+def assign_grades(rows: list[dict]) -> None:
+    """rows(score가 든 출력 행)에 grade·grade_label을 채운다. score가 None이면 그대로 None.
+    - score ≥ 90/80/70 → S/AAA/AA (절대)
+    - 그 밖(score < 70) → 그 사람들끼리 점수 내림차순으로 세워, 자기보다 점수가 높은 사람의 비율(pct)이
+      REL_BANDS 누적 구간 어디에 드는지로 A~F. 같은 점수는 같은 등급. components.grading에 근거를 남긴다."""
+    pool = [r for r in rows if r["score"] is not None and r["score"] < ABS_CUTS[-1][1]]
+    pool_scores = sorted((r["score"] for r in pool), reverse=True)
+    n = len(pool_scores)
+    for r in rows:
+        score = r["score"]
+        if score is None:
+            continue
+        grade = next((g for g, cut in ABS_CUTS if score >= cut), None)
+        if grade is not None:
+            grading = {"mode": "absolute"}
+        else:
+            higher = bisect.bisect_left([-x for x in pool_scores], -score)  # 자기보다 점수가 높은 사람 수
+            pct = higher / n
+            cum = 0.0
+            grade = REL_BANDS[-1][0]
+            for g, share in REL_BANDS:
+                cum += share
+                if pct < cum - 1e-9:
+                    grade = g
+                    break
+            grading = {"mode": "relative", "pool": n, "rank": higher + 1, "top_pct": round(pct * 100, 1)}
+        r["grade"] = grade
+        r["grade_label"] = GRADE_LABELS[grade]
+        r["components"]["grading"] = grading
 
 
 def fetch(client: bigquery.Client, project: str, dataset: str, day: dt.date) -> tuple[list[dict], list[dict]]:
@@ -60,7 +92,7 @@ def fetch(client: bigquery.Client, project: str, dataset: str, day: dt.date) -> 
 
 
 def score_person(rows: list[dict], day: dt.date) -> dict:
-    """한 인물의 sentiment_daily 행들 → {score, grade, n_samples, n_eff, components}."""
+    """한 인물의 sentiment_daily 행들 → {score, grade(None), grade_label(None), n_samples, n_eff, components}."""
     acc: dict[str, dict] = defaultdict(lambda: {"num": 0.0, "n_eff": 0.0, "n": 0})
     for r in rows:
         n = (r["n_pos"] or 0) + (r["n_neu"] or 0) + (r["n_neg"] or 0)
@@ -95,8 +127,8 @@ def score_person(rows: list[dict], day: dt.date) -> dict:
         return {"score": None, "grade": None, "grade_label": None, "n_samples": n_samples, "n_eff": n_eff, "components": components}
     net = sum(v["weight"] * v["net"] for v in sources.values()) / wsum
     score = round(50 + 50 * net, 1)
-    grade = grade_of(score)
-    return {"score": score, "grade": grade, "grade_label": GRADE_LABELS[grade], "n_samples": n_samples, "n_eff": n_eff,
+    # 등급은 전원 점수가 나온 뒤 assign_grades()가 채운다(상대 등급은 다른 사람 점수가 필요)
+    return {"score": score, "grade": None, "grade_label": None, "n_samples": n_samples, "n_eff": n_eff,
             "components": components}
 
 
@@ -122,12 +154,13 @@ def main() -> None:
     print(f"{day}: 대상 {len(targets)}명, 창 {WINDOW_DAYS}일 안 sentiment_daily {len(rows)}행 "
           f"(반감기 {HALF_LIFE_DAYS}일, 수축 k={PRIOR_K}, 최소 표본 {MIN_SAMPLES})")
 
-    out_rows, scored = [], []
+    out_rows = []
     for t in targets:
         res = score_person(by_person.get(t["person_id"], []), day)
         out_rows.append({"snapshot_date": day.isoformat(), "person_id": t["person_id"], **res, "method_version": METHOD_VERSION})
-        if res["score"] is not None:
-            scored.append((res["score"], res["grade"], res["n_samples"], t["name"], t["role"], res["components"]["sources"]))
+    assign_grades(out_rows)
+    scored = [(r["score"], r["grade"], r["n_samples"], t["name"], t["role"], r["components"]["sources"])
+              for t, r in zip(targets, out_rows) if r["score"] is not None]
 
     scored.sort(reverse=True)
     grades = defaultdict(int)
@@ -135,6 +168,9 @@ def main() -> None:
         grades[s[1]] += 1
     print(f"점수 있음 {len(scored)}명 / 데이터 부족 {len(out_rows) - len(scored)}명")
     print("등급 분포: " + ", ".join(f"{GRADE_LABELS[g]} {grades[g]}" for g in sorted(grades)))
+    for g in sorted(grades):
+        ss = [s[0] for s in scored if s[1] == g]
+        print(f"  {GRADE_LABELS[g]:>3}: {len(ss):3d}명 ({len(ss) / len(scored) * 100:4.1f}%)  점수 {min(ss):.1f}~{max(ss):.1f}")
 
     def show(rows_: list) -> None:
         for score, grade, n, name, role, src in rows_:

@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { GradeChip } from "@/components/ReputationBadge";
-import { GRADE_LABELS, gradeRange } from "@/lib/grade";
+import { GRADE_LABELS, gradeCriterion } from "@/lib/grade";
 
-// docs/methodology.md(v2)를 그대로 옮긴 정적 페이지. 문장을 바꾸려면 md를 먼저 고치고 여기에 반영한다.
+// docs/methodology.md(v3)를 그대로 옮긴 정적 페이지. 문장을 바꾸려면 md를 먼저 고치고 여기에 반영한다.
 export const metadata: Metadata = {
   title: "평판등급(준비 중) 산정 방법 — Offorby",
   description: "Offorby 평판등급이 어떤 자료로, 어떻게 계산되는지 설명합니다.",
@@ -32,7 +32,7 @@ export default function MethodologyPage() {
 
       <header className="space-y-3">
         <h1 className="text-2xl font-bold">평판등급(준비 중) 산정 방법</h1>
-        <p className="text-sm text-muted">v2</p>
+        <p className="text-sm text-muted">v3</p>
         <p>
           Offorby의 평판등급은 <strong>인터넷에서 그 사람에 대해 오간 말의 분위기</strong>를 100점 점수와 10단계
           등급으로 요약한 것입니다. 사람이 손으로 매기지 않으며, 아래 절차가 매일 자동으로 돌아갑니다. 이 숫자는
@@ -123,18 +123,24 @@ export default function MethodologyPage() {
         <h2 id="h-grade" className="text-xl font-bold">
           4. 등급
         </h2>
-        <p>
-          점수를 10점 단위 절대 구간으로 나눠 S부터 F까지 10단계로 표시합니다. 다른 사람과의 비교가 아니라 점수 자체로
-          정해집니다.
-        </p>
-        <table className="w-full max-w-xs border-collapse text-sm">
+        <p>등급은 두 가지 방식으로 정합니다.</p>
+        <ul className="list-disc space-y-1 pl-6">
+          <li>
+            <strong>S·AAA·AA는 절대 기준</strong>입니다. 점수가 90점·80점·70점 이상이면 다른 사람과 상관없이 받습니다.
+          </li>
+          <li>
+            <strong>A부터 F까지는 상대 기준</strong>입니다. 70점 미만인 사람들을 점수 순으로 세워 아래 비율로 나눕니다.
+            가운데가 가장 많고 양 끝이 적은 종 모양입니다.
+          </li>
+        </ul>
+        <table className="w-full max-w-md border-collapse text-sm">
           <thead>
             <tr>
               <th scope="col" className={th}>
                 등급
               </th>
               <th scope="col" className={th}>
-                점수
+                기준
               </th>
             </tr>
           </thead>
@@ -144,11 +150,16 @@ export default function MethodologyPage() {
                 <td className={td}>
                   <GradeChip grade={i + 1}>{label}</GradeChip>
                 </td>
-                <td className={td}>{gradeRange(i + 1)}</td>
+                <td className={td}>{gradeCriterion(i + 1)}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        <p>
+          상대 기준 등급은 그날 점수가 있는 사람들 사이의 순위입니다. 내 점수가 그대로여도 다른 사람 점수가 바뀌면 등급이
+          달라질 수 있습니다. 점수가 같으면 같은 등급입니다. F는 &quot;절대적으로 나쁘다&quot;가 아니라 &quot;점수가 있는 사람 중
+          하위 5%&quot;라는 뜻입니다.
+        </p>
         <p>화면에서는 등급이 높을수록 빨간색, 낮을수록 파란색으로 표시합니다.</p>
         <p>
           28일 동안 판정된 글이 <strong>10건 미만</strong>이면 점수·등급을 내지 않고 &quot;데이터 부족&quot;으로
@@ -171,7 +182,10 @@ export default function MethodologyPage() {
           </li>
           <li>커뮤니티는 정치 관련 갤러리 네 곳만 봅니다. 특정 성향이 과대 대표될 수 있어 비중을 20%로 제한했습니다.</li>
           <li>동명이인은 구분하지 못합니다.</li>
-          <li>표본이 적으면 50점 쪽으로 당기는 방식이라, 현재는 대부분이 B+~C 구간에 모입니다.</li>
+          <li>
+            표본이 적으면 50점 쪽으로 당기는 방식이라 점수 자체는 40~60점대에 모입니다. 그래서 A 이하 등급은 점수 구간이
+            아니라 순위로 나눕니다.
+          </li>
           <li>
             방법은 바뀔 수 있으며, 바뀌면 이 문서와 <code className="rounded bg-card px-1">method_version</code>을 함께
             올립니다.
@@ -179,6 +193,9 @@ export default function MethodologyPage() {
           <li>
             v2(2026-11-22): 등급 표기를 1~10등급에서 S~F로 변경, 뉴스 영상 댓글 출처 추가, 출처 비중 조정(뉴스 50→40,
             유튜브 30→뉴스 영상 20 + 일반 20).
+          </li>
+          <li>
+            v3(2026-11-22): S·AAA·AA는 절대 기준으로 두고, A~F는 순위 비율(5·10·20·30·20·10·5%)로 나누도록 변경.
           </li>
         </ul>
       </section>

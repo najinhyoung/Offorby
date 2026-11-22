@@ -86,3 +86,15 @@ CLI: `python pipeline/python/score.py [--date YYYY-MM-DD] [--dry-run] [--top 20]
   → **`youtube` 감성의 뜻이 "전체 채널"에서 "언론사 외 채널"로 바뀐다**(2026-11-22 이후 수집분).
 - **소스 가중치**: `gnews 0.4, ytnews 0.2, youtube 0.2, dc 0.2`. `METHOD_VERSION = "v2"`.
 - 화면: `Score`에 `grade_label` 추가, 배지·목록·상세·`/methodology`를 글자 등급과 새 색으로. 정렬은 계속 `grade` 숫자 기준.
+
+## v3 변경 (2026-11-22, 사용자 확인) — 혼합 등급
+- 배경: 2주 운영 결과 점수가 26~59점에 몰려 절대 구간으로는 B+·B·C+·C만 나옴.
+- **등급 1~3(S·AAA·AA)은 절대**: `score ≥ 90 / 80 / 70`.
+- **등급 4~10(A·B+·B·C+·C·D·F)은 상대**: `score < 70`인 사람들(그날 점수가 있는 사람만, 데이터 부족 제외)을 점수 내림차순으로 세우고,
+  자기보다 점수가 높은 사람의 비율 `pct = higher / pool`이 누적 구간 어디에 드는지로 정한다. 같은 점수는 같은 등급.
+  `REL_BANDS = A 5% · B+ 10% · B 20% · C+ 30% · C 20% · D 10% · F 5%` (누적 5·15·35·65·85·95·100).
+- `score.py`: `score_person()`은 점수만, `assign_grades()`가 전원 점수 계산 뒤 등급을 채운다. `components.grading`에
+  `{"mode":"absolute"}` 또는 `{"mode":"relative","pool":n,"rank":r,"top_pct":p}`. `METHOD_VERSION = "v3"`.
+- 테이블·뷰 변경 없음(DDL 불필요). 과거 날짜 행은 다시 계산하지 않는다(v1·v2 등급 그대로, `method_version`으로 구분).
+- 화면: `/methodology` 등급 표의 두 번째 열을 "점수"에서 "기준"으로. 색·정렬은 그대로(grade 숫자 기준).
+- 2026-11-22 드라이런: A 13, B+ 25, B 49, C+ 75, C 50, D 24, F 12 (점수 있음 248명).
