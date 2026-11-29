@@ -23,6 +23,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "15.5.28",
+    "mapshaper": "^0.6.102",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

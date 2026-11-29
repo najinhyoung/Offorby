@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { KoreaMapSection } from "@/components/KoreaMapSection";
 import { MemberExplorer } from "@/components/MemberExplorer";
 import { UnverifiedMark } from "@/components/PersonHeader";
 import { ReputationBadge } from "@/components/ReputationBadge";
@@ -60,6 +61,8 @@ export default async function Home() {
           </div>
         )}
       </section>
+
+      <KoreaMapSection members={listItems} scores={memberScores} />
 
       <MemberExplorer members={listItems} scores={memberScores} />
     </div>

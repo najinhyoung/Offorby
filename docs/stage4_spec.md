@@ -70,4 +70,19 @@ v_keywords_28d     : 인물별 최근 28일 단어 합계 상위 60개 (person_i
 - `web/lib/data.ts`: `getKeywords`, `getSummary`, `getSentimentBreakdown`, 점수 상세(components). 실패·빈 데이터면 해당 섹션만 안내 문구.
 
 ## 4단계. 지도
-(작업 시작 때 채운다: 경계 데이터 출처, `web/scripts/build-map.mjs`, `KoreaMap`)
+### 경계 데이터 (`web/scripts/build-map.mjs` → `web/lib/map/geo.json`)
+- 원본: 오마이뉴스 `OhmyNews/2024_22_elec_map`의 `2024_22_Elec.json`(MIT License, 22대 254개 선거구, 통계청 SGIS 행정동 경계 기반). 15MB라 저장소에 넣지 않고 스크립트가 내려받아 가공한다(`--src`로 로컬 파일 지정 가능).
+- 가공(devDependency `mapshaper`): 투영 EPSG:5179 → 250m보다 작은 굴곡 제거(경계를 공유한 채 단순화해 선거구 사이에 틈이 없다) → 5km² 미만 섬 생략 → 권역 외곽선 레이어 생성 → 폭 8000의 정수 좌표, 상대 좌표 path.
+  비율(%) 방식 단순화는 해안선에 꼭짓점을 몰아줘 서울 선거구가 뭉개져서 거리 기준으로 바꿨다. 결과 206KB(gzip 약 77KB).
+- 구조: `{width, height, regions:[{region,label,seats,d,box,c}], districts:[{code,region,name,key,d,box,c}]}`.
+- 권역은 의원 데이터 표기를 따른다 → 광주·전남은 `전남광주통합특별시` 한 권역(16개 권역).
+- 조인 키: `권역|선거구명에서 시·군·구 글자와 공백 제거`(세종은 앞의 "세종" 제거). 지도 쪽은 스크립트가, 의원 쪽은 `web/lib/map/key.ts`가 같은 규칙으로 만든다. 스크립트는 키가 겹치거나 254개가 아니면 실패한다.
+- 2026-11-29 대조: 지역구 의원 253명 전부 매칭. 지도에만 있는 곳은 강원 강릉 1곳(현재 공석).
+
+### 화면 (`web/components/KoreaMap.tsx`, 클라이언트·지연 로드)
+- 위치: 첫 화면 대통령 카드와 의원 목록 사이 "지도로 보기".
+- 전국(권역 16개) → 권역 클릭 시 확대 애니메이션 → 선거구별 색·이름 → 선거구 클릭 시 옆 패널에 의원·정당·등급·상세 링크. "← 전국"·Esc로 복귀, 권역 칩으로 바로 이동.
+- 색 기준 전환: 등급(배지와 같은 빨강→파랑 10단계) / 정당(`web/lib/party.ts`). 데이터 부족·공석은 회색.
+- 외부 지도 서비스·d3 없음. `prefers-reduced-motion` 존중, 키보드 조작 가능. 비례대표는 지도에 없고 안내 문구로 목록에 연결.
+- 출처 표기: "선거구 경계: 오마이뉴스 2024_22_elec_map(MIT), 통계청 SGIS 행정동 경계 기반."
+
