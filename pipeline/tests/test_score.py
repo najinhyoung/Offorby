@@ -82,3 +82,15 @@ def test_absolute_scores_are_not_in_relative_pool():
     score.assign_grades(rows)
     assert rows[1]["components"]["grading"]["pool"] == 1
     assert rows[1]["grade_label"] == "A"
+
+
+def test_community_share_is_split_among_present_sites():
+    w = score.source_weights({"gnews", "dc", "bobae"})
+    assert w["gnews"] == 0.20
+    assert w["dc"] == w["bobae"] == 0.15
+    assert score.source_weights({"dc"}) == {"dc": 0.30}
+    assert score.source_weights({"unknown"}) == {"unknown": 0.0}
+
+
+def test_group_shares_sum_to_one():
+    assert abs(sum(share for share, _ in score.SOURCE_GROUPS.values()) - 1.0) < 1e-9

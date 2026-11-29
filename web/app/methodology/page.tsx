@@ -3,21 +3,25 @@ import Link from "next/link";
 import { GradeChip } from "@/components/ReputationBadge";
 import { GRADE_LABELS, gradeCriterion } from "@/lib/grade";
 
-// docs/methodology.md(v3)를 그대로 옮긴 정적 페이지. 문장을 바꾸려면 md를 먼저 고치고 여기에 반영한다.
+// docs/methodology.md(v4)를 그대로 옮긴 정적 페이지. 문장을 바꾸려면 md를 먼저 고치고 여기에 반영한다.
 export const metadata: Metadata = {
   title: "평판등급(준비 중) 산정 방법 — Offorby",
   description: "Offorby 평판등급이 어떤 자료로, 어떻게 계산되는지 설명합니다.",
 };
 
 const SOURCES: [string, string, string][] = [
-  ["뉴스(Google News)", "기사 제목", "40%"],
+  ["뉴스(Google News)", "기사 제목", "20%"],
   [
     "뉴스 영상 댓글",
     "언론사 유튜브 채널(KBS·MBC·SBS·JTBC·YTN·연합뉴스TV·채널A·MBN·TV조선) 뉴스 영상의 댓글",
-    "20%",
+    "25%",
   ],
-  ["유튜브(일반 채널)", "그 밖의 채널에서 이름으로 검색된 영상의 댓글", "20%"],
-  ["커뮤니티(디시인사이드 정치 관련 갤러리)", "글 제목", "20%"],
+  ["유튜브(일반 채널)", "그 밖의 채널에서 이름으로 검색된 영상의 댓글", "25%"],
+  [
+    "커뮤니티(디시인사이드·보배드림·루리웹)",
+    "글 제목과 본문 앞부분(500자)",
+    "30% (글이 있는 사이트끼리 똑같이 나눔)",
+  ],
 ];
 
 const th = "border-b border-line px-3 py-2 text-left font-medium";
@@ -32,7 +36,7 @@ export default function MethodologyPage() {
 
       <header className="space-y-3">
         <h1 className="text-2xl font-bold">평판등급(준비 중) 산정 방법</h1>
-        <p className="text-sm text-muted">v3</p>
+        <p className="text-sm text-muted">v4</p>
         <p>
           Offorby의 평판등급은 <strong>인터넷에서 그 사람에 대해 오간 말의 분위기</strong>를 100점 점수와 10단계
           등급으로 요약한 것입니다. 사람이 손으로 매기지 않으며, 아래 절차가 매일 자동으로 돌아갑니다. 이 숫자는
@@ -44,7 +48,7 @@ export default function MethodologyPage() {
         <h2 id="h-sources" className="text-xl font-bold">
           1. 무엇을 보나
         </h2>
-        <p>네 곳에서 그 사람의 이름이 들어간 글을 모읍니다.</p>
+        <p>네 종류의 글에서 그 사람의 이름이 들어간 것을 모읍니다.</p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[20rem] border-collapse text-sm">
             <thead>
@@ -74,6 +78,10 @@ export default function MethodologyPage() {
         <p>
           포털 뉴스 기사에 달린 댓글은 해당 사이트가 자동 수집을 금지하고 있어 모으지 않습니다. 대신 같은 뉴스를 다룬
           언론사 유튜브 영상의 댓글을 봅니다.
+        </p>
+        <p>
+          기사 제목만으로 매기면 언론사의 논조가 그대로 점수가 됩니다. 그래서 사람들이 직접 쓴 댓글과 커뮤니티 글에
+          80%를 둡니다.
         </p>
         <p>글 본문이나 댓글 원문은 판정 직후 지우고 저장하지 않습니다. 남기는 것은 건수와 판정 결과뿐입니다.</p>
       </section>
@@ -112,7 +120,10 @@ export default function MethodologyPage() {
             <strong>표본이 적으면 50점 쪽으로 당깁니다.</strong> 글이 몇 건 안 되는 사람이 우연히 극단값을 받지 않도록,
             분모에 20건 상당을 더합니다. 20건이면 원래 비율의 절반만 반영되고, 수백 건이면 거의 그대로 반영됩니다.
           </li>
-          <li>출처별 순감성을 위 비중으로 합칩니다. 글이 없는 출처는 빼고 나머지 비중을 다시 100%로 맞춥니다.</li>
+          <li>
+            출처별 순감성을 위 비중으로 합칩니다. 글이 없는 출처는 빼고 나머지 비중을 다시 100%로 맞춥니다. 커뮤니티
+            30%는 글이 있는 사이트 수로 똑같이 나눕니다(세 곳 모두 있으면 10%씩).
+          </li>
           <li>
             <strong>점수 = 50 + 50 × 합산 순감성</strong>. 모두 중립이면 50점, 모두 긍정이면 100점에 가까워집니다.
           </li>
@@ -173,14 +184,21 @@ export default function MethodologyPage() {
         </h2>
         <ul className="list-disc space-y-1 pl-6">
           <li>
-            뉴스 제목은 정치인끼리의 공방이 많아 &quot;A가 B를 비판&quot;이라는 제목이 B의 부정으로 집계됩니다. 뉴스
-            제목 비중을 40%로 제한한 이유 중 하나입니다.
+            뉴스 제목은 언론사의 논조가 섞이고, 정치인끼리의 공방이 많아 &quot;A가 B를 비판&quot;이라는 제목이 B의
+            부정으로 집계됩니다. 그래서 뉴스 제목 비중을 20%로 낮추고, 사람들이 직접 쓴 글(댓글·커뮤니티 글)을 80%로
+            둡니다.
           </li>
           <li>
             유튜브 댓글(뉴스 영상·일반 채널 모두)은 영상 주제와 무관한 글이 많습니다. AI가 &quot;그 사람 얘기가
             아님&quot;으로 걸러내지만 완벽하지 않습니다.
           </li>
-          <li>커뮤니티는 정치 관련 갤러리 네 곳만 봅니다. 특정 성향이 과대 대표될 수 있어 비중을 20%로 제한했습니다.</li>
+          <li>
+            커뮤니티는 자동 수집을 허용하는 세 곳(디시인사이드 정치 관련 갤러리 네 곳, 보배드림 정치 게시판, 루리웹
+            정치유머 게시판의 정치·사회 글)만 봅니다. 사이트마다 정치 성향이 한쪽으로 기울어 있을 수 있어, 커뮤니티
+            전체를 30%로 묶고 그 안에서는 글이 많은 사이트가 좌우하지 않도록 사이트별로 똑같이 나눕니다. 그래도 수집을
+            금지한 사이트(에펨코리아·엠엘비파크·클리앙·뽐뿌·더쿠 등)의 여론은 반영되지 않습니다.
+          </li>
+          <li>커뮤니티 글은 제목에 이름이 들어간 글만 찾습니다. 본문에만 이름이 나오는 글은 놓칩니다.</li>
           <li>동명이인은 구분하지 못합니다.</li>
           <li>
             표본이 적으면 50점 쪽으로 당기는 방식이라 점수 자체는 40~60점대에 모입니다. 그래서 A 이하 등급은 점수 구간이
@@ -196,6 +214,10 @@ export default function MethodologyPage() {
           </li>
           <li>
             v3(2026-11-22): S·AAA·AA는 절대 기준으로 두고, A~F는 순위 비율(5·10·20·30·20·10·5%)로 나누도록 변경.
+          </li>
+          <li>
+            v4(2026-11-29): 뉴스 제목 비중 40→20%, 댓글 25%씩, 커뮤니티 20→30%. 커뮤니티 글은 제목뿐 아니라 본문
+            앞부분도 읽고, 보배드림·루리웹을 추가.
           </li>
         </ul>
       </section>

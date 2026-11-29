@@ -1,4 +1,4 @@
-"""발화(뉴스 제목·유튜브 댓글·디시 글 제목)×인물 감성 평가 배치 — Claude Haiku + Message Batches API + 프롬프트 캐싱.
+"""발화(뉴스 제목·유튜브 댓글·커뮤니티 글 제목+본문 앞부분)×인물 감성 평가 배치 — Claude Haiku + Message Batches API + 프롬프트 캐싱.
 
 사용: python pipeline/claude/sentiment.py [--date YYYY-MM-DD] [--dry-run] [--review N] [--resume] [--keep-input]
 입력: pipeline/tmp/sentiment_input_YYYYMMDD.jsonl  (한 줄 {id, person_id, person_name, role, source, text})
@@ -34,8 +34,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 TMP_DIR = ROOT / "pipeline" / "tmp"
 OUT_DIR = ROOT / "pipeline" / "out"
 STATE_DIR = ROOT / "pipeline" / "state"  # 실행 사이에 넘기는 상태(pending 배치 id). 원문 없음, gitignore
-PROMPT_FILE = pathlib.Path(__file__).with_name("prompt_v1.md")
-PROMPT_VERSION = "v1"
+# v2(2026-11-29): 커뮤니티 글이 "제목 / 본문 앞부분"으로 들어온다. 뉴스 영상 댓글·보배드림·루리웹 출처 설명 추가.
+PROMPT_FILE = pathlib.Path(__file__).with_name("prompt_v2.md")
+PROMPT_VERSION = "v2"
 
 # 모델·단가 (출처: claude-api 스킬 SKILL.md "Current Models" 표(cached 2026-10-06) +
 #   shared/model-migration.md "Migrating to Claude Haiku 5.5" + python/claude-api/batches.md).
@@ -65,7 +66,10 @@ OUTPUT_SCHEMA = {
     "additionalProperties": False,
 }
 
-SOURCE_LABEL = {"gnews": "뉴스 제목", "youtube": "유튜브 댓글", "ytnews": "유튜브 댓글(언론사 뉴스 영상)", "dc": "디시인사이드 글 제목"}
+SOURCE_LABEL = {
+    "gnews": "뉴스 제목", "youtube": "유튜브 댓글", "ytnews": "유튜브 댓글(언론사 뉴스 영상)",
+    "dc": "커뮤니티 글(디시인사이드)", "bobae": "커뮤니티 글(보배드림)", "ruliweb": "커뮤니티 글(루리웹)",
+}
 KST = dt.timezone(dt.timedelta(hours=9))
 
 

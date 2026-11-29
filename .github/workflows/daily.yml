@@ -2,7 +2,7 @@ name: daily
 
 # 매일 잡 2개(병렬):
 #  daily    — 국회의원·대통령 수집 → 스테이징 적재 → members/president MERGE(SCD2) → 변경 Issue → 사이트 재검증
-#  mentions — 발화 수집(Google News·YouTube·디시) → stg_news/mentions_daily 적재 → merge_news → 감성(Claude 배치) → sentiment_daily 적재 → 점수·등급(scores)
+#  mentions — 발화 수집(Google News·YouTube·커뮤니티 3곳) → stg_news/mentions_daily 적재 → merge_news → 감성(Claude 배치) → sentiment_daily 적재 → 점수·등급(scores)
 #             원문은 pipeline/tmp/ 에만 두고 아티팩트에 올리지 않는다(CLAUDE.md 규칙 7).
 # 적재·MERGE SQL은 이 파일과 pipeline/sql/dml/*.sql을 PR로 승인한 것으로 간주한다(CLAUDE.md 절대 규칙 1).
 
@@ -140,9 +140,9 @@ jobs:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: python pipeline/python/collect_youtube.py
 
-      - name: 디시인사이드 수집
+      - name: 커뮤니티 수집(디시·보배드림·루리웹, 제목 매칭 글의 본문 앞부분 포함)
         continue-on-error: true
-        run: python pipeline/python/collect_dc.py
+        run: python pipeline/python/collect_board.py
 
       - name: 뉴스·언급량 적재
         run: |

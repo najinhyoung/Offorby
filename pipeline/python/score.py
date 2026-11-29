@@ -1,10 +1,12 @@
 """sentiment_daily(최근 28일)로 인물별 100점 점수·10단계 등급을 계산해 일일 스냅샷(jsonl)으로 저장한다. 계약: docs/stage3_spec.md
 
-방법(v3, 공개 설명은 docs/methodology.md):
+방법(v4, 공개 설명은 docs/methodology.md):
   소스별 순감성 NET_s = clamp( Σ_d w_d·(n_pos−n_neg)·f_d / (Σ_d w_d·n_d + PRIOR_K), −1, 1 )
     n_d = n_pos+n_neu+n_neg(대상 관련 건), f_d = clamp(intensity_avg,1,3)/2(강도), w_d = 0.5^((D−d)/HALF_LIFE)
     PRIOR_K가 분모에 더해져 표본이 적을수록 0(=50점)으로 수축.
   net = 소스 가중 평균(글이 있는 소스만, 가중치 재정규화) → score = 50 + 50·net
+  소스 가중치(v4): 묶음별 몫(뉴스 제목 0.2 · 뉴스 영상 댓글 0.25 · 유튜브 댓글 0.25 · 커뮤니티 0.3)을
+    그 묶음 안에서 글이 있는 소스끼리 똑같이 나눈다(커뮤니티 = dc·bobae·ruliweb).
   등급(v3): score ≥ 90/80/70 → S/AAA/AA(절대). score < 70인 사람들은 점수 순위 비율로
     A 5% · B+ 10% · B 20% · C+ 30% · C 20% · D 10% · F 5% (상대). grade 1~10 = S·AAA·AA·A·B+·B·C+·C·D·F
   n_samples(가중 없는 건수) < MIN_SAMPLES 이면 score·grade NULL(데이터 부족). 대상 전원(v_collect_targets)에 대해 행을 낸다.
@@ -24,12 +26,33 @@ from collections import defaultdict
 
 from google.cloud import bigquery
 
-METHOD_VERSION = "v3"  # v2: 글자 등급(S~F)·ytnews·가중치 조정 / v3(2026-11-22): S·AAA·AA 절대, A~F 상대(순위 비율)
+METHOD_VERSION = "v4"  # v2: 글자 등급·ytnews / v3: S·AAA·AA 절대, A~F 상대 / v4(2026-11-29): 뉴스 제목 0.4→0.2, 커뮤니티 묶음
 WINDOW_DAYS = 28
 HALF_LIFE_DAYS = 14
 PRIOR_K = 20
 MIN_SAMPLES = 10
-SOURCE_WEIGHT = {"gnews": 0.4, "ytnews": 0.2, "youtube": 0.2, "dc": 0.2}
+# 묶음: (몫, 소스들). 뉴스 제목은 언론사 논조가 섞이므로 20%로 낮추고 사람들이 직접 쓴 글(댓글·커뮤니티)을 80%로 둔다.
+# 커뮤니티 묶음은 글이 있는 사이트끼리 똑같이 나눠, 글이 많은 한 사이트의 성향이 묶음을 좌우하지 않게 한다.
+SOURCE_GROUPS = {
+    "news_title": (0.20, ("gnews",)),
+    "news_comment": (0.25, ("ytnews",)),
+    "video_comment": (0.25, ("youtube",)),
+    "community": (0.30, ("dc", "bobae", "ruliweb")),
+}
+
+
+def source_weights(present: set[str]) -> dict[str, float]:
+    """글이 있는 소스(present)별 가중치. 묶음 몫을 그 묶음에서 글이 있는 소스 수로 나눈다. 모르는 소스는 0."""
+    out = {s: 0.0 for s in present}
+    for share, members in SOURCE_GROUPS.values():
+        have = [m for m in members if m in present]
+        for m in have:
+            out[m] = share / len(have)
+    return out
+
+
+# 단독으로 있을 때의 가중치(참고·테스트용). 실제 계산은 source_weights()가 인물마다 한다.
+SOURCE_WEIGHT = source_weights({"gnews", "ytnews", "youtube", "dc"})
 # 숫자 등급(1~10) → 화면 표기. grade는 정렬용으로 계속 저장한다. 기준은 아래 ABS_CUTS·REL_BANDS.
 GRADE_LABELS = {1: "S", 2: "AAA", 3: "AA", 4: "A", 5: "B+", 6: "B", 7: "C+", 8: "C", 9: "D", 10: "F"}
 # 등급 1~3은 점수 절대 기준(이상). 그 아래(점수 < 70)는 점수 있는 사람들 안에서의 순위 비율로 나눈다(종 모양, 좌우 대칭).
@@ -113,8 +136,9 @@ def score_person(rows: list[dict], day: dt.date) -> dict:
             "net": round(clamp(a["num"] / (a["n_eff"] + PRIOR_K), -1, 1), 4),
             "n_eff": round(a["n_eff"], 2),
             "n": a["n"],
-            "weight": SOURCE_WEIGHT.get(s, 0.0),
         }
+    for s, w in source_weights(set(sources)).items():
+        sources[s]["weight"] = round(w, 4)
     n_samples = sum(v["n"] for v in sources.values())
     n_eff = round(sum(v["n_eff"] for v in sources.values()), 2)
     wsum = sum(v["weight"] for v in sources.values())
