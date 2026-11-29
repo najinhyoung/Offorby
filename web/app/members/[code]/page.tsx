@@ -1,7 +1,9 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { ReputationBadge } from "@/components/ReputationBadge";
-import { getLatestScores, getMember } from "@/lib/data";
+import { getMember, getScore } from "@/lib/data";
 
 export const revalidate = 86400;
 
@@ -10,11 +12,25 @@ export async function generateStaticParams() {
   return [];
 }
 
-export default async function MemberPage({ params }: { params: Promise<{ code: string }> }) {
+type Props = { params: Promise<{ code: string }> };
+
+// generateMetadata와 페이지가 같은 요청에서 한 번만 조회하도록 묶는다
+const loadMember = cache(getMember);
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { code } = await params;
-  const [m, scores] = await Promise.all([getMember(code), getLatestScores()]);
+  const m = await loadMember(code);
+  if (!m) return { title: "찾을 수 없는 페이지 | Offorby" };
+  return {
+    title: `${m.name} (${m.party}·${m.district}) | Offorby`,
+    description: `${m.name} 국회의원(${m.party}, ${m.district})의 기본 정보와 평판등급(준비 중).`,
+  };
+}
+
+export default async function MemberPage({ params }: Props) {
+  const { code } = await params;
+  const [m, score] = await Promise.all([loadMember(code), getScore(code)]);
   if (!m) notFound();
-  const score = scores.get(m.member_code);
 
   const rows: [string, string | null][] = [
     ["정당", m.party],
@@ -55,7 +71,8 @@ export default async function MemberPage({ params }: { params: Promise<{ code: s
       </dl>
       {m.homepage && (
         <a href={m.homepage} target="_blank" rel="noopener noreferrer" className="text-sm text-accent hover:underline">
-          홈페이지 ↗
+          홈페이지 <span aria-hidden="true">↗</span>
+          <span className="sr-only"> (새 탭에서 열림)</span>
         </a>
       )}
       <section className="rounded border border-dashed border-line px-3 py-6 text-center text-sm text-muted">

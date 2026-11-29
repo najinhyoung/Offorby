@@ -3,7 +3,8 @@
 사용: python pipeline/claude/sentiment.py [--date YYYY-MM-DD] [--dry-run] [--review N] [--resume] [--keep-input]
 입력: pipeline/tmp/sentiment_input_YYYYMMDD.jsonl  (한 줄 {id, person_id, person_name, role, source, text})
 출력: pipeline/out/sentiment_YYYYMMDD.jsonl          (sentiment_daily 컬럼 그대로; load_snapshot.py --append로 적재)
-      pipeline/out/sentiment_pending_YYYYMMDD.json  (폴링 시간 안에 배치가 끝나지 않았을 때만)
+      pipeline/state/sentiment_pending_YYYYMMDD.json (폴링 시간 안에 배치가 끝나지 않았을 때만. 텍스트 없음.
+                                                      Actions는 이 폴더를 캐시로 다음 실행에 넘겨 회수한다)
 
 원문은 러너 메모리에서만 판단하고 집계(라벨 수)만 남긴다. 결과 파일·pending 파일에 텍스트를 쓰지 않는다(CLAUDE.md 규칙 7).
 `--review N`은 사용자 검수용으로 stdout에만 텍스트를 보여준다.
@@ -32,6 +33,7 @@ from collections import defaultdict
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TMP_DIR = ROOT / "pipeline" / "tmp"
 OUT_DIR = ROOT / "pipeline" / "out"
+STATE_DIR = ROOT / "pipeline" / "state"  # 실행 사이에 넘기는 상태(pending 배치 id). 원문 없음, gitignore
 PROMPT_FILE = pathlib.Path(__file__).with_name("prompt_v1.md")
 PROMPT_VERSION = "v1"
 
@@ -267,9 +269,22 @@ def collect_results(client, batch_id: str, id_meta: dict[str, tuple[str, str]], 
 
 
 def poll_batch(client, batch_id: str, minutes: int):
+    """끝난 배치 또는 None(시간 초과). 일시적 네트워크·서버 오류는 다음 폴링에서 다시 시도하고, 3번 연속이면 올린다."""
+    import anthropic
+
     deadline = time.monotonic() + minutes * 60
+    errors = 0
     while True:
-        batch = client.messages.batches.retrieve(batch_id)
+        try:
+            batch = client.messages.batches.retrieve(batch_id)
+            errors = 0
+        except (anthropic.APIConnectionError, anthropic.InternalServerError, anthropic.RateLimitError) as e:
+            errors += 1
+            print(f"  배치 {batch_id}: 상태 조회 실패 {errors}회({type(e).__name__})", flush=True)
+            if errors >= 3 or time.monotonic() >= deadline:
+                raise
+            time.sleep(30)
+            continue
         if batch.processing_status == "ended":
             return batch
         c = batch.request_counts
@@ -354,7 +369,7 @@ def main() -> None:
 
     date = args.date
     cap = env_int("SENTIMENT_PER_PERSON_SOURCE", 50)
-    budget_krw = float(os.environ.get("SENTIMENT_DAILY_BUDGET_KRW") or 3000)
+    budget_krw = float(os.environ.get("SENTIMENT_DAILY_BUDGET_KRW", "").strip() or 3000)
     daily_limit = env_int("SENTIMENT_DAILY_LIMIT", 0)
     system_prompt = PROMPT_FILE.read_text(encoding="utf-8").strip()
     system_tokens = est_tokens(system_prompt)
@@ -400,7 +415,7 @@ def main() -> None:
     client = anthropic.Anthropic()
 
     # 2) pending 회수
-    pendings = sorted(OUT_DIR.glob("sentiment_pending_*.json"))
+    pendings = sorted(STATE_DIR.glob("sentiment_pending_*.json"))
     for p in pendings:
         try:
             resume_pending(client, p, args, wait=args.resume)
@@ -427,10 +442,10 @@ def main() -> None:
         sys.exit(f"배치 생성 실패(네트워크): {e}")
     print(f"배치 생성: {batch.id} ({len(requests)}건) — 최대 {args.poll_minutes}분 폴링")
 
-    pending_path = OUT_DIR / f"sentiment_pending_{compact(date)}.json"
+    pending_path = STATE_DIR / f"sentiment_pending_{compact(date)}.json"
     id_meta = {custom_id(r["id"]): (r["person_id"], r["source"]) for r in sampled}
     # 폴링 중 러너가 죽어도 다음 실행이 회수할 수 있도록 먼저 기록(텍스트 없음, id·인물·소스만)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
     pending_path.write_text(
         json.dumps({"batch_id": batch.id, "date": date, "n_requests": len(requests),
                     "sampled": [[custom_id(r["id"]), r["person_id"], r["source"]] for r in sampled]}, ensure_ascii=False),

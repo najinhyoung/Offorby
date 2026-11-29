@@ -66,12 +66,22 @@ class YouTube:
         return self.used + units <= self.budget
 
 
+# API가 "오늘 쿼터 끝"이라고 답한 경우. 이때는 남은 인물을 더 불러 봐야 전부 실패하므로 즉시 멈춘다.
+QUOTA_REASONS = {"quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"}
+
+
 def api_error_reason(e: urllib.error.HTTPError) -> str:
+    """오류 본문의 reason. 본문은 한 번만 읽을 수 있어서 예외 객체에 넣어 두고 다시 쓴다."""
+    cached = getattr(e, "_offorby_reason", None)
+    if cached is not None:
+        return cached
     try:
         body = json.loads(e.read().decode("utf-8"))
-        return body["error"]["errors"][0].get("reason", "")
+        reason = body["error"]["errors"][0].get("reason", "")
     except Exception:  # noqa: BLE001
-        return ""
+        reason = ""
+    e._offorby_reason = reason
+    return reason
 
 
 def top_comments(yt: YouTube, ranked: list[tuple[int, str]], n_videos: int) -> list[str]:
@@ -106,7 +116,7 @@ def collect_person(yt: YouTube, target: dict, start_iso: str, n_comment_videos: 
     video_ids = list(channel_of)
     stats: dict[str, dict] = {}
     if video_ids:
-        res = yt.call("videos", part="statistics", id=",".join(video_ids[:50]), maxResults=50)
+        res = yt.call("videos", part="statistics", id=",".join(video_ids[:50]))
         for v in res.get("items", []):
             stats[v["id"]] = v.get("statistics", {})
 
@@ -143,10 +153,10 @@ def rotate_targets(targets: list[dict], per_day: int, snapshot_date: str) -> tup
 
 def main() -> None:
     parser = cc.add_common_args(argparse.ArgumentParser(description=__doc__.split("\n")[0]))
-    parser.add_argument("--units", type=int, default=int(os.environ.get("YOUTUBE_DAILY_UNITS", "9000")),
+    parser.add_argument("--units", type=int, default=int(os.environ.get("YOUTUBE_DAILY_UNITS") or 9000),
                         help="이번 실행 쿼터 예산(unit). 기본 환경변수 YOUTUBE_DAILY_UNITS(9000)")
     parser.add_argument("--comment-videos", type=int, default=3, help="인물당 댓글을 읽을 영상 수(기본 3)")
-    parser.add_argument("--rotate", type=int, default=int(os.environ.get("YOUTUBE_ROTATE", "80")),
+    parser.add_argument("--rotate", type=int, default=int(os.environ.get("YOUTUBE_ROTATE") or 80),
                         help="하루에 수집할 의원 수(대통령은 매일). 0 = 순환 없이 전원. 기본 환경변수 YOUTUBE_ROTATE(80)")
     args = parser.parse_args()
 
@@ -169,8 +179,9 @@ def main() -> None:
 
     mention_rows, sentiment_rows, skipped = [], [], []
     n_ok = n_fail = 0
+    quota_hit = False
     for t in targets:
-        if not yt.reserve(per_person):
+        if quota_hit or not yt.reserve(per_person):
             skipped.append(t["name"])
             continue
         try:
@@ -181,10 +192,14 @@ def main() -> None:
             skipped.append(t["name"])
             continue
         except Exception as e:  # noqa: BLE001 - 한 인물 실패는 건너뛰고 계속
+            reason = api_error_reason(e) if isinstance(e, urllib.error.HTTPError) else ""
+            if reason in QUOTA_REASONS:
+                quota_hit = True
+                skipped.append(t["name"])
+                print(f"  중단: YouTube API 쿼터 소진({reason}) — 남은 인물은 건너뜁니다.", file=sys.stderr)
+                continue
             n_fail += 1
-            msg = f"{type(e).__name__}: {e}"
-            if isinstance(e, urllib.error.HTTPError):
-                msg += f" ({api_error_reason(e)})"
+            msg = f"{type(e).__name__}: {e}" + (f" ({reason})" if reason else "")
             print(f"  실패 {t['name']}({t['person_id']}): {msg}", file=sys.stderr)
             continue
         n_ok += 1
@@ -203,7 +218,7 @@ def main() -> None:
 
     notes = [f"쿼터 사용 {yt.used}/{yt.budget} unit"]
     if skipped:
-        notes.append(f"예산 초과로 건너뜀 {len(skipped)}명: {', '.join(skipped[:10])}{' …' if len(skipped) > 10 else ''}")
+        notes.append(f"쿼터 때문에 건너뜀 {len(skipped)}명: {', '.join(skipped[:10])}{' …' if len(skipped) > 10 else ''}")
     if args.dry_run:
         print(f"드라이런: mentions {len(mention_rows)}행, 감성 입력 {len(sentiment_rows)}건 (파일 미저장)")
     else:

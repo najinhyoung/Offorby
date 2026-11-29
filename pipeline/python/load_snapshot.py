@@ -29,11 +29,16 @@ def main() -> None:
     if not project:
         sys.exit("GCP_PROJECT 환경변수가 필요합니다.")
 
-    n_rows = sum(1 for line in args.jsonl_file.open(encoding="utf-8") if line.strip())
+    lines = [l for l in args.jsonl_file.read_text(encoding="utf-8").splitlines() if l.strip()]
+    n_rows = len(lines)
     table_id = f"{project}.{dataset}.{args.table}"
     mode = "WRITE_APPEND" if args.append else "WRITE_TRUNCATE"
     print(f"{args.jsonl_file} ({n_rows}행) → {table_id} ({mode})")
 
+    if n_rows == 0:
+        # 빈 파일로 덮어쓰면(WRITE_TRUNCATE) 테이블이 비고, --append는 지울 조건이 없어 SQL 오류가 난다 → 아무것도 하지 않는다.
+        print("0행 — 적재할 것이 없어 건너뜁니다(테이블 변경 없음).")
+        return
     if not args.approve:
         print("확인만 했습니다. 적재하려면 --approve")
         return
@@ -42,8 +47,7 @@ def main() -> None:
         # 같은 날 재실행해도 중복이 쌓이지 않도록, 파일에 들어 있는 키 조합(기본 snapshot_date)의 기존 행을 먼저 지운다.
         # 소스별로 파일이 나뉜 테이블(mentions_daily 등)은 --keys snapshot_date,source 로 다른 소스 행을 보존한다.
         keys = [k.strip() for k in args.keys.split(",") if k.strip()]
-        combos = sorted({tuple(str(json.loads(l)[k]) for k in keys)
-                         for l in args.jsonl_file.open(encoding="utf-8") if l.strip()})
+        combos = sorted({tuple(str(json.loads(l)[k]) for k in keys) for l in lines})
         # snapshot_date는 DATE, 나머지는 STRING으로 비교(TO_JSON_STRING 대신 단순 CAST)
         conds, params = [], []
         for i, combo in enumerate(combos):
@@ -66,7 +70,7 @@ def main() -> None:
     with args.jsonl_file.open("rb") as f:
         job = client.load_table_from_file(f, table_id, job_config=config)
     job.result()
-    print(f"완료: {client.get_table(table_id).num_rows}행 적재")
+    print(f"완료: {job.output_rows}행 적재 (테이블 전체 {client.get_table(table_id).num_rows}행)")
 
 
 if __name__ == "__main__":

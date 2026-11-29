@@ -158,8 +158,10 @@ def mention_row(snapshot_date: str, person_id: str, source: str, metric: str, va
 
 
 # ----- 감성 입력(원문 임시 저장, pipeline/tmp 전용) -----
-def sentiment_id(source: str, text: str) -> str:
-    return f"{source}:{hashlib.sha1(text.encode('utf-8')).hexdigest()[:16]}"
+def sentiment_id(source: str, person_id: str, text: str) -> str:
+    """인물까지 넣어야 한다: 같은 글이 두 사람에게 걸리면(동명이인·한 제목에 두 이름) 각자 따로 판정해야 하고,
+    sentiment.py는 id로 중복을 걸러 내므로 id가 같으면 뒤 사람 몫이 사라진다."""
+    return f"{source}:{person_id}:{hashlib.sha1(text.encode('utf-8')).hexdigest()[:16]}"
 
 
 def sentiment_input_path(snapshot_date: str | None = None) -> pathlib.Path:
@@ -173,7 +175,7 @@ def make_sentiment_rows(target: dict, source: str, texts: list[str]) -> list[dic
         t = " ".join((t or "").split())
         if not t:
             continue
-        sid = sentiment_id(source, t)
+        sid = sentiment_id(source, target["person_id"], t)
         if sid in seen:
             continue
         seen.add(sid)

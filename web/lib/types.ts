@@ -1,9 +1,12 @@
+/** 점수 테이블에서 대통령을 가리키는 person_id. 국회의원은 member_code를 그대로 쓴다. */
+export const PRESIDENT_ID = "PRESIDENT";
+
 export type Member = {
   member_code: string;
   name: string;
   name_hanja: string | null;
-  party: string;
-  district: string;
+  party: string; // DB에서 NULL이면 lib/data.ts가 "무소속"으로 채운다
+  district: string; // 앞뒤 공백 제거됨(lib/data.ts)
   election_type: string; // 지역구 | 비례대표
   reelection: string | null;
   units: string | null;
@@ -13,7 +16,10 @@ export type Member = {
   homepage: string | null;
 };
 
-// v_latest_scores 1행. person_id = members.member_code | 'PRESIDENT'. 표본 < 10이면 score·grade·grade_label은 null(데이터 부족).
+/** 홈 목록(클라이언트 컴포넌트)에 넘기는 최소 필드. 연락처 등은 상세 페이지에서만 읽는다. */
+export type MemberListItem = Pick<Member, "member_code" | "name" | "party" | "district" | "election_type">;
+
+// v_latest_scores 1행. person_id = members.member_code | PRESIDENT_ID. 표본 < 10이면 score·grade·grade_label은 null(데이터 부족).
 export type Score = {
   person_id: string;
   snapshot_date: string; // YYYY-MM-DD
@@ -23,6 +29,9 @@ export type Score = {
   n_samples: number;
   n_eff: number | null;
 };
+
+/** 목록 정렬·배지에 필요한 점수 필드만. */
+export type ScoreListItem = Pick<Score, "score" | "grade" | "grade_label" | "n_samples">;
 
 export type President = {
   name: string | null; // 공석(권한대행 체제 등)이면 null

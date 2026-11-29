@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { gradeLabelOf } from "@/lib/grade";
-import type { Score } from "@/lib/types";
+import type { ScoreListItem } from "@/lib/types";
 
 // 등급 색: 높을수록 빨강, 낮을수록 파랑(10단계). 색은 여기 한 곳에서만 정한다.
 // 라이트는 등급이 중앙(B+/B)에서 멀어질수록 배경이 진해지고, 다크는 멀어질수록 배경이 밝아진다.
@@ -32,28 +32,33 @@ export function GradeChip({ grade, children }: { grade: number; children: React.
 
 const LABEL = "평판등급(준비 중)";
 
-/** 최신 점수가 있으면 "B+ · 점수 xx.x · 표본 n건", 없으면 "데이터 부족 (표본 n건)". compact는 목록 카드용(글자 등급만). */
-export function ReputationBadge({ score, compact = false }: { score: Score | undefined; compact?: boolean }) {
-  const hasGrade = score?.grade != null && score.score != null;
-  const grade = hasGrade ? (score!.grade as number) : null;
-  const label = grade !== null ? (score!.grade_label ?? gradeLabelOf(grade)) : null;
+/** 배지가 읽는 필드. 목록은 snapshot_date 없이 넘긴다(툴팁의 기준일만 생략된다). */
+export type BadgeScore = ScoreListItem & { snapshot_date?: string };
 
-  const valueText =
-    grade !== null && label !== null
-      ? `${label} · 점수 ${(score!.score as number).toFixed(1)} · 표본 ${score!.n_samples}건`
-      : score
-        ? `데이터 부족 (표본 ${score.n_samples}건)`
-        : "데이터 부족";
+/** 등급·점수·라벨이 모두 있을 때만 값을 돌려준다(표본 부족이면 null). */
+function graded(score: BadgeScore | null | undefined): { grade: number; label: string; points: number } | null {
+  if (!score || score.grade == null || score.score == null) return null;
+  const label = score.grade_label ?? gradeLabelOf(score.grade);
+  return label === null ? null : { grade: score.grade, label, points: score.score };
+}
+
+/** 최신 점수가 있으면 "B+ · 점수 xx.x · 표본 n건", 없으면 "데이터 부족 (표본 n건)". compact는 목록 카드용(글자 등급만). */
+export function ReputationBadge({ score, compact = false }: { score: BadgeScore | null | undefined; compact?: boolean }) {
+  const g = graded(score);
+
+  const valueText = g
+    ? `${g.label} · 점수 ${g.points.toFixed(1)} · 표본 ${score?.n_samples ?? 0}건`
+    : score
+      ? `데이터 부족 (표본 ${score.n_samples}건)`
+      : "데이터 부족";
 
   const pill = (
     <span
-      className={`${PILL} ${
-        grade !== null && label !== null ? `font-bold ${gradeTone(grade)}` : "border-dashed border-line text-muted"
-      }`}
-      title={`${LABEL}: ${valueText}${score ? ` (${score.snapshot_date} 기준)` : ""}`}
+      className={`${PILL} ${g ? `font-bold ${gradeTone(g.grade)}` : "border-dashed border-line text-muted"}`}
+      title={`${LABEL}: ${valueText}${score?.snapshot_date ? ` (${score.snapshot_date} 기준)` : ""}`}
       aria-label={`${LABEL} ${valueText}`}
     >
-      {compact && label !== null ? label : valueText}
+      {compact && g ? g.label : valueText}
     </span>
   );
 

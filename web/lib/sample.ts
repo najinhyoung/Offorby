@@ -1,5 +1,5 @@
 import { gradeLabelOf } from "./grade";
-import type { Member, President, Score } from "./types";
+import { PRESIDENT_ID, type Member, type President, type Score } from "./types";
 
 // 로컬 개발용 가짜 데이터. 실존 인물·정당이 아님.
 const districts = [
@@ -32,7 +32,7 @@ export const samplePresident: President = { name: "예시대통령", start_date:
 
 // 평판등급(준비 중) 폴백. 등급 구간·데이터 부족 케이스가 한 화면에 보이도록 섞어 둔다.
 const sampleScoreRows: [string, number | null, number | null, number, number | null][] = [
-  ["PRESIDENT", 63.4, 4, 212, 148.2],
+  [PRESIDENT_ID, 63.4, 4, 212, 148.2],
   ["SAMPLE001", 91.2, 1, 48, 31.5],
   ["SAMPLE002", 74.8, 3, 35, 22.1],
   ["SAMPLE003", 52.0, 5, 120, 80.6],

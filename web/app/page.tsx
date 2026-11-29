@@ -1,16 +1,30 @@
 import { MemberExplorer } from "@/components/MemberExplorer";
 import { ReputationBadge } from "@/components/ReputationBadge";
 import { getLatestScores, getMembers, getPresident, usingSampleData } from "@/lib/data";
+import { PRESIDENT_ID, type MemberListItem, type ScoreListItem } from "@/lib/types";
 
 export const revalidate = 86400; // 파이프라인이 /api/revalidate로 매일 갱신, 이건 안전망
 
 export default async function Home() {
   const [president, members, scores] = await Promise.all([getPresident(), getMembers(), getLatestScores()]);
-  // 클라이언트 컴포넌트에는 Map을 넘길 수 없어 객체로 바꾼다
-  const memberScores = Object.fromEntries(scores);
+
+  // 클라이언트 컴포넌트로 직렬화되는 값은 목록이 실제로 쓰는 필드만 남긴다(연락처 등 제외). Map도 넘길 수 없어 객체로 바꾼다.
+  const listItems: MemberListItem[] = members.map(({ member_code, name, party, district, election_type }) => ({
+    member_code,
+    name,
+    party,
+    district,
+    election_type,
+  }));
+  const memberScores: Record<string, ScoreListItem> = {};
+  for (const { member_code } of members) {
+    const s = scores.get(member_code);
+    if (s) memberScores[member_code] = { score: s.score, grade: s.grade, grade_label: s.grade_label, n_samples: s.n_samples };
+  }
 
   return (
     <div className="space-y-10">
+      <h1 className="sr-only">대한민국 대통령·국회의원 목록</h1>
       {usingSampleData && (
         <p role="note" className="rounded border border-dashed border-line bg-card px-3 py-2 text-sm text-muted">
           개발용 예시 데이터입니다. 실제 인물이 아닙니다.
@@ -34,20 +48,27 @@ export default async function Home() {
                 <span className="text-lg font-medium">
                   {president.name}
                   {!president.verified && (
-                    <span className="ml-1 text-xs text-muted" title="대통령실 누리집에서 아직 확인되지 않았습니다">
-                      ※
-                    </span>
+                    <>
+                      <span
+                        className="ml-1 text-xs text-muted"
+                        title="대통령실 누리집에서 아직 확인되지 않았습니다"
+                        aria-hidden="true"
+                      >
+                        ※
+                      </span>
+                      <span className="sr-only"> (대통령실 누리집에서 아직 확인되지 않았습니다)</span>
+                    </>
                   )}
                 </span>
               )}
               {president.start_date && <span className="block text-xs text-muted">{president.start_date} 취임</span>}
             </span>
-            {president.name !== null && <ReputationBadge score={scores.get("PRESIDENT")} />}
+            {president.name !== null && <ReputationBadge score={scores.get(PRESIDENT_ID)} />}
           </div>
         )}
       </section>
 
-      <MemberExplorer members={members} scores={memberScores} />
+      <MemberExplorer members={listItems} scores={memberScores} />
     </div>
   );
 }

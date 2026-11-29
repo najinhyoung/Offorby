@@ -59,7 +59,7 @@ v_collect_targets  (위)
 - 입력: `pipeline/tmp/sentiment_input_YYYYMMDD.jsonl`. 인물×소스별 표본 상한(`SENTIMENT_PER_PERSON_SOURCE`, 기본 50) 넘으면 무작위 추출(시드 = 날짜).
 - 비용 추정: (입력 토큰 ≈ 글자수/2 + 캐시된 시스템 프롬프트, 출력 ≈ 30토큰) × Haiku 배치 단가 → ₩ 환산(환율 상수 1,450) → `SENTIMENT_DAILY_BUDGET_KRW`(기본 3000) 초과 시 전체 표본을 비율로 줄인 뒤 다시 추정. 실제 사용량도 로그.
 - 호출: Message Batches API, 요청 1건 = 텍스트 1건, 시스템 프롬프트에 `cache_control`. 모델 `claude-haiku-5-5`. 출력 JSON `{"about_person": bool, "label": "pos|neu|neg", "intensity": 1|2|3}`. 파싱 실패는 `neu`로 두지 않고 제외(n_sampled에서 빼지 않음, 별도 카운트 로그).
-- 폴링 최대 45분. 미완이면 배치 id를 `out/sentiment_pending_YYYYMMDD.json`에 쓰고 종료 코드 0(다음 실행이 `--resume` 없이도 그 파일을 보면 먼저 회수).
+- 폴링 최대 45분. 미완이면 배치 id를 `pipeline/state/sentiment_pending_YYYYMMDD.json`(텍스트 없음, Actions 캐시로 다음 실행에 전달)에 쓰고 종료 코드 0(다음 실행이 `--resume` 없이도 그 파일을 보면 먼저 회수).
 - 출력 `out/sentiment_YYYYMMDD.jsonl` → `sentiment_daily`. `prompt_version` 상수 `v1`. 완료 후 `pipeline/tmp/` 입력 파일 삭제.
 - `--dry-run`: 비용 추정과 표본 수만 출력, API 호출 없음. `--review N`(로컬 전용): 결과 중 N건을 텍스트와 함께 stdout에 출력(파일 저장 안 함) — 사용자 검수용.
 - `ANTHROPIC_API_KEY` 없으면 경고 후 종료(0).

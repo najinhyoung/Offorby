@@ -17,7 +17,6 @@ import argparse
 import bisect
 import datetime as dt
 import json
-import math
 import os
 import pathlib
 import sys
@@ -31,7 +30,7 @@ HALF_LIFE_DAYS = 14
 PRIOR_K = 20
 MIN_SAMPLES = 10
 SOURCE_WEIGHT = {"gnews": 0.4, "ytnews": 0.2, "youtube": 0.2, "dc": 0.2}
-# 숫자 등급(1=90~100 … 10=0~9) → 화면 표기. grade는 정렬용으로 계속 저장한다.
+# 숫자 등급(1~10) → 화면 표기. grade는 정렬용으로 계속 저장한다. 기준은 아래 ABS_CUTS·REL_BANDS.
 GRADE_LABELS = {1: "S", 2: "AAA", 3: "AA", 4: "A", 5: "B+", 6: "B", 7: "C+", 8: "C", 9: "D", 10: "F"}
 # 등급 1~3은 점수 절대 기준(이상). 그 아래(점수 < 70)는 점수 있는 사람들 안에서의 순위 비율로 나눈다(종 모양, 좌우 대칭).
 ABS_CUTS = [(1, 90.0), (2, 80.0), (3, 70.0)]
@@ -51,8 +50,8 @@ def assign_grades(rows: list[dict]) -> None:
     - 그 밖(score < 70) → 그 사람들끼리 점수 내림차순으로 세워, 자기보다 점수가 높은 사람의 비율(pct)이
       REL_BANDS 누적 구간 어디에 드는지로 A~F. 같은 점수는 같은 등급. components.grading에 근거를 남긴다."""
     pool = [r for r in rows if r["score"] is not None and r["score"] < ABS_CUTS[-1][1]]
-    pool_scores = sorted((r["score"] for r in pool), reverse=True)
-    n = len(pool_scores)
+    neg_scores = sorted(-r["score"] for r in pool)  # 오름차순(-점수) = 점수 내림차순. bisect용으로 한 번만 만든다
+    n = len(neg_scores)
     for r in rows:
         score = r["score"]
         if score is None:
@@ -61,7 +60,7 @@ def assign_grades(rows: list[dict]) -> None:
         if grade is not None:
             grading = {"mode": "absolute"}
         else:
-            higher = bisect.bisect_left([-x for x in pool_scores], -score)  # 자기보다 점수가 높은 사람 수
+            higher = bisect.bisect_left(neg_scores, -score)  # 자기보다 점수가 높은 사람 수
             pct = higher / n
             cum = 0.0
             grade = REL_BANDS[-1][0]

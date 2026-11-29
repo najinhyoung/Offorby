@@ -12,3 +12,7 @@ secrets/
 
 # 감성용 원문 임시 파일(규칙 7) — 커밋·아티팩트 금지
 pipeline/tmp/
+
+# 실행 사이에 넘기는 상태(미완 배치 id). 원문 없음
+pipeline/state/
+.pytest_cache/

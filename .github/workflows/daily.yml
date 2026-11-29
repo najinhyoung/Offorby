@@ -15,6 +15,11 @@ permissions:
   contents: read
   issues: write
 
+# 수동 실행과 스케줄이 겹쳐 같은 날짜 행을 동시에 지우고 쓰는 일을 막는다
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
 env:
   GCP_PROJECT: offorby
   BQ_DATASET: offorby
@@ -24,12 +29,17 @@ env:
 jobs:
   daily:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pipeline/requirements*.txt
       - run: pip install -r pipeline/requirements.txt
+      - name: 오늘 날짜(KST)
+        run: echo "D=$(date -u -d '+9 hours' +%Y%m%d)" >> "$GITHUB_ENV"
 
       - name: 국회의원 수집
         env:
@@ -47,13 +57,13 @@ jobs:
           project_id: ${{ env.GCP_PROJECT }}
 
       - name: 스테이징 적재
-        run: python pipeline/python/load_snapshot.py pipeline/out/assembly_$(date -u -d '+9 hours' +%Y%m%d).jsonl --table stg_assembly --approve
+        run: python pipeline/python/load_snapshot.py pipeline/out/assembly_$D.jsonl --table stg_assembly --approve
 
       - name: members MERGE
         run: python pipeline/python/apply_sql.py pipeline/sql/dml/merge_members.sql --approve
 
       - name: 대통령 스테이징 적재(날짜별 누적)
-        run: python pipeline/python/load_snapshot.py pipeline/out/president_$(date -u -d '+9 hours' +%Y%m%d).jsonl --table stg_president --append --approve
+        run: python pipeline/python/load_snapshot.py pipeline/out/president_$D.jsonl --table stg_president --append --approve
 
       - name: president MERGE
         run: python pipeline/python/apply_sql.py pipeline/sql/dml/merge_president.sql --approve
@@ -84,6 +94,7 @@ jobs:
 
   mentions:
     runs-on: ubuntu-latest
+    timeout-minutes: 120   # 평소 11~19분, 감성 배치 폴링 최대 45분
     env:
       COLLECT_LIMIT: "0"         # 전원(대통령 + 의원 전원). 샘플만 돌리려면 "20"
       YOUTUBE_ROTATE: "80"       # 유튜브는 쿼터(일 10,000 unit) 때문에 의원 80명/일 순환(≈4일 주기), 대통령은 매일
@@ -94,7 +105,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pipeline/requirements*.txt
       - run: pip install -r pipeline/requirements.txt
+      - name: 오늘 날짜(KST)
+        run: echo "D=$(date -u -d '+9 hours' +%Y%m%d)" >> "$GITHUB_ENV"
+
+      - name: 단위 테스트
+        run: |
+          pip install -r pipeline/requirements-dev.txt
+          python -m pytest pipeline/tests -q
+
+      # 전날 폴링 시간 안에 못 끝낸 감성 배치의 id(pipeline/state, 원문 없음)를 이어받는다
+      - name: 미완 배치 상태 복원
+        uses: actions/cache/restore@v4
+        with:
+          path: pipeline/state
+          key: sentiment-state-${{ github.run_id }}
+          restore-keys: sentiment-state-
 
       - name: GCP 인증(쓰기용 서비스계정)
         uses: google-github-actions/auth@v2
@@ -118,7 +146,7 @@ jobs:
 
       - name: 뉴스·언급량 적재
         run: |
-          d=$(date -u -d '+9 hours' +%Y%m%d)
+          d=$D
           [ -f pipeline/out/news_$d.jsonl ] && python pipeline/python/load_snapshot.py pipeline/out/news_$d.jsonl --table stg_news --append --approve
           for f in pipeline/out/mentions_*_$d.jsonl; do
             [ -f "$f" ] && python pipeline/python/load_snapshot.py "$f" --table mentions_daily --append --keys snapshot_date,source --approve
@@ -146,12 +174,22 @@ jobs:
       - name: 점수·등급 계산(감성 28일 → scores)
         run: |
           python pipeline/python/score.py
-          d=$(date -u -d '+9 hours' +%Y%m%d)
+          d=$D
           python pipeline/python/load_snapshot.py pipeline/out/scores_$d.jsonl --table scores --append --approve
 
       - name: 원문 임시 파일 제거(아티팩트 제외 보장)
         if: always()
         run: rm -rf pipeline/tmp
+
+      # 빈 상태도 매번 저장해야 회수가 끝난 pending이 옛 캐시에서 되살아나지 않는다
+      - name: 미완 배치 상태 저장
+        if: always()
+        run: mkdir -p pipeline/state && date -u +%FT%TZ > pipeline/state/.last_run
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: pipeline/state
+          key: sentiment-state-${{ github.run_id }}
 
       - uses: actions/upload-artifact@v4
         if: always()

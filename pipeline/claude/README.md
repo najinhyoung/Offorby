@@ -16,12 +16,12 @@ Claude Haiku(`claude-haiku-5-5`) + Message Batches API(50% 할인) + 시스템 �
 python pipeline/claude/sentiment.py                 # KST 오늘 입력 → 배치 → 집계 → 입력 삭제
 python pipeline/claude/sentiment.py --dry-run       # 표본 수·추정 비용만 (API 키 불필요)
 python pipeline/claude/sentiment.py --review 100    # 결과 100건을 원문과 함께 stdout에만 출력(검수용)
-python pipeline/claude/sentiment.py --resume        # 미완 배치(out/sentiment_pending_*.json) 회수만
+python pipeline/claude/sentiment.py --resume        # 미완 배치(state/sentiment_pending_*.json) 회수만
 python pipeline/claude/sentiment.py --date 2026-11-08 --keep-input
 ```
 
 동작 순서: 표본 추출(인물×소스별 상한, 시드=날짜) → 비용 추정(예산 초과 시 표본을 비율로 축소) → pending 배치가 있으면 먼저 회수
-→ 새 배치 생성 → 30초 간격 폴링(최대 45분) → 집계 저장. 폴링 시간 안에 안 끝나면 `out/sentiment_pending_YYYYMMDD.json`에
+→ 새 배치 생성 → 30초 간격 폴링(최대 45분) → 집계 저장. 폴링 시간 안에 안 끝나면 `state/sentiment_pending_YYYYMMDD.json`에
 `{batch_id, date, n_requests, sampled:[id, person_id, source]}`를 남기고 종료 코드 0, 다음 실행이 회수한다.
 
 환경변수:

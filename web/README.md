@@ -1,36 +1,29 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Offorby web
 
-## Getting Started
+대한민국 대통령·국회의원 목록과 평판등급(준비 중)을 보여주는 Next.js(App Router) + Tailwind 앱. Vercel 배포 루트.
 
-First, run the development server:
+## 실행
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev     # http://localhost:3000
+npm run lint
+npm run build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## 환경변수
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+로컬은 `web/.env.local`, 운영은 Vercel 환경변수에 둔다. 값은 커밋하지 않는다.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| 이름 | 용도 |
+| --- | --- |
+| `GCP_PROJECT` | BigQuery 프로젝트 ID. 없으면 개발용 예시 데이터(`lib/sample.ts`)로 렌더한다. |
+| `BQ_DATASET` | 데이터셋 이름(기본값 `offorby`). |
+| `GCP_SA_KEY` | 조회용 서비스계정 JSON 문자열. 서버에서만 읽는다. |
+| `REVALIDATE_SECRET` | `POST /api/revalidate` 호출용 토큰(`Authorization: Bearer ...`). |
 
-## Learn More
+## 구조
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `app/` — 홈(목록·검색), `members/[code]`(상세), `methodology`(산정 방법), `api/revalidate`.
+- `components/` — `MemberExplorer`(목록 필터·정렬, 클라이언트), `ReputationBadge`.
+- `lib/data.ts` — BigQuery 조회(서버 전용). 페이지는 ISR(`revalidate`)로 캐시하고 파이프라인이 `/api/revalidate`로 갱신한다.
