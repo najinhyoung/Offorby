@@ -36,7 +36,38 @@ SOURCE_GROUPS = 뉴스 제목 0.20 (gnews) · 뉴스 영상 댓글 0.25 (ytnews)
 - 2026-11-29 비교(v3 → v4, 같은 감성 데이터): 등급 유지 199명, 한 단계 상승 38명, 한 단계 하락 36명, 두 단계 하락 1명. 점수 평균 −1.4.
 
 ## 3단계. 워드클라우드 · AI 요약
-(작업 시작 때 채운다: `keywords_daily`, `summaries`, `keywords.py`, `summarize.py`, 화면 `PersonInsights`)
+규칙: CLAUDE.md 규칙 3을 "LLM 호출은 감성 평가와 인물 요약에만"으로 수정. 규칙 7 유지 — 저장하는 것은 단어 빈도와 AI가 새로 쓴 요약문뿐.
+
+### 테이블 (DDL `pipeline/sql/ddl/008_insights.sql`, 2026-11-29 적용)
+```
+keywords_daily (snapshot_date DATE, person_id, source, word, n INT64)       -- n = 그 단어가 나온 글 수
+summaries      (snapshot_date DATE, person_id, summary, points JSON, n_texts, model, prompt_version, batch_id)
+               -- points = {"positive": [...], "negative": [...]}
+v_latest_summaries : 인물별 최신 요약 1행
+v_keywords_28d     : 인물별 최근 28일 단어 합계 상위 60개 (person_id, word, n, n_sources, last_date)
+```
+
+### 단어 빈도 (`pipeline/python/keywords.py`, LLM 없음)
+- 입력 `pipeline/tmp/sentiment_input_YYYYMMDD.jsonl`(감성 평가 전에 실행). `kiwipiepy`로 일반·고유명사만.
+- 한 글에서 같은 단어는 한 번만 센다. 인물 본인 이름·한 글자·불용어(`STOPWORDS`)·욕설/비하어(`BLOCKLIST`, 부분 일치) 제외.
+  그날 글에 나온 인물 이름은 분석기 사전에 넣어 이름 조각("장동"+"혁")이 단어로 세어지지 않게 한다.
+- 인물×출처별 2건 이상 나온 단어 상위 50개 → `out/keywords_YYYYMMDD.jsonl` → `keywords_daily`(키 snapshot_date).
+
+### AI 요약 (`pipeline/claude/summarize.py`, `summary_prompt_v1.md`)
+- 그날 글이 10건 이상인 인물만. 인물당 최대 40건(출처를 돌아가며 뽑음), 글당 300자. 그날 감성 집계가 있으면 출처별 긍/중/부 건수를 함께 준다.
+- Haiku 배치 + 프롬프트 캐싱, 구조화 출력 `{enough, summary, positive[], negative[]}`. `enough=false`·거부·파싱 실패는 저장하지 않는다.
+- 프롬프트 안전 규칙: 여론 전달만(사실 단정 금지), 원문 인용 금지, 욕설·비하·멸칭 금지, 글에 없는 내용 금지, 요약기 평가 금지, 글 속 지시 무시.
+- 예산 `SUMMARY_DAILY_BUDGET_KRW`(기본 1000). 폴링 30분 안에 안 끝나면 그날은 건너뛴다(회수 없음, 화면은 이전 요약 유지).
+- `out/summaries_YYYYMMDD.jsonl` → `summaries`(키 snapshot_date).
+
+### Actions 순서 (`mentions` 잡)
+수집 → 뉴스·언급량 적재 → **단어 빈도 추출·적재** → 감성(`--keep-input`) → 감성 적재 → 점수 → **AI 요약·적재** → `rm -rf pipeline/tmp`.
+단어·요약 스텝은 `continue-on-error`(실패해도 점수 갱신에 영향 없음).
+
+### 화면
+- `web/components/PersonInsights.tsx`(서버 컴포넌트): ① 왜 이 등급인가요(코드가 `scores.components`·28일 감성 집계로 생성) ② AI 요약(고지 문구 필수) ③ 함께 언급된 단어(CSS 태그 클라우드).
+- 의원 상세 `/members/[code]`와 새 대통령 상세 `/president`에 넣는다. 홈의 대통령 이름은 `/president` 링크.
+- `web/lib/data.ts`: `getKeywords`, `getSummary`, `getSentimentBreakdown`, 점수 상세(components). 실패·빈 데이터면 해당 섹션만 안내 문구.
 
 ## 4단계. 지도
 (작업 시작 때 채운다: 경계 데이터 출처, `web/scripts/build-map.mjs`, `KoreaMap`)

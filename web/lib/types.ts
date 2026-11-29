@@ -33,6 +33,33 @@ export type Score = {
 /** 목록 정렬·배지에 필요한 점수 필드만. */
 export type ScoreListItem = Pick<Score, "score" | "grade" | "grade_label" | "n_samples">;
 
+/** components.sources[source]. weight는 그 인물에게 실제 적용된 가중치(0~1), 과거 행에는 없을 수 있다. */
+export type SourceScore = { net: number; n: number; weight: number | null };
+
+/** components.grading. 절대(S·AAA·AA) 또는 상대(70점 미만 pool명 중 rank위, 자기보다 높은 사람 비율 top_pct%). */
+export type Grading = { mode: "absolute" } | { mode: "relative"; pool: number; rank: number; top_pct: number };
+
+/** 상세 페이지용 점수: Score + components에서 꺼낸 출처별 값과 등급 근거. 목록에는 쓰지 않는다. */
+export type ScoreDetail = Score & {
+  sources: Record<string, SourceScore>;
+  grading: Grading | null; // v3 이전 행·데이터 부족이면 null
+};
+
+/** v_keywords_28d 1행(화면에 쓰는 필드만). */
+export type Keyword = { word: string; n: number };
+
+/** v_latest_summaries 1행. AI가 새로 쓴 요약(원문 인용 아님). */
+export type Summary = {
+  snapshot_date: string; // YYYY-MM-DD
+  summary: string;
+  positive: string[];
+  negative: string[];
+  n_texts: number;
+};
+
+/** sentiment_daily 최근 28일을 source별로 합친 건수. */
+export type SentimentBreakdown = { source: string; n_pos: number; n_neu: number; n_neg: number };
+
 export type President = {
   name: string | null; // 공석(권한대행 체제 등)이면 null
   start_date: string | null; // 취임일 YYYY-MM-DD

@@ -26,3 +26,15 @@ const GRADE_CRITERIA = [
 export function gradeCriterion(grade: number): string {
   return GRADE_CRITERIA[grade - 1] ?? "";
 }
+
+/** 절대 등급(1~3)의 점수 하한. 그 밖은 null. */
+export function absoluteCut(grade: number): number | null {
+  return ([90, 80, 70] as const)[grade - 1] ?? null;
+}
+
+/** 상대 등급(4~10)의 순위 구간 문구("상위 35~65%"). 그 밖은 null. 위 GRADE_CRITERIA와 같은 경계. */
+const RELATIVE_BANDS = ["상위 5% 이내", "상위 5~15%", "상위 15~35%", "상위 35~65%", "상위 65~85%", "상위 85~95%", "하위 5%"] as const;
+
+export function relativeBand(grade: number): string | null {
+  return RELATIVE_BANDS[grade - 4] ?? null;
+}

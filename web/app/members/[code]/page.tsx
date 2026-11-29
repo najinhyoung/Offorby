@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
-import { ReputationBadge } from "@/components/ReputationBadge";
-import { getMember, getScore } from "@/lib/data";
+import { PersonHeader } from "@/components/PersonHeader";
+import { PersonInsights } from "@/components/PersonInsights";
+import { getMember, getScoreDetail } from "@/lib/data";
 
 export const revalidate = 86400;
 
@@ -29,7 +29,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function MemberPage({ params }: Props) {
   const { code } = await params;
-  const [m, score] = await Promise.all([loadMember(code), getScore(code)]);
+  const [m, score] = await Promise.all([loadMember(code), getScoreDetail(code)]);
   if (!m) notFound();
 
   const rows: [string, string | null][] = [
@@ -44,21 +44,12 @@ export default async function MemberPage({ params }: Props) {
 
   return (
     <article className="space-y-6">
-      <Link href="/" className="text-sm text-accent hover:underline">
-        ← 목록
-      </Link>
-      <header className="flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">
-            {m.name}
-            {m.name_hanja && <span className="ml-2 text-base font-normal text-muted">{m.name_hanja}</span>}
-          </h1>
-          <p className="text-muted">
-            {m.party} · {m.district}
-          </p>
-        </div>
-        <ReputationBadge score={score} />
-      </header>
+      <PersonHeader
+        name={m.name}
+        nameSuffix={m.name_hanja && <span className="ml-2 text-base font-normal text-muted">{m.name_hanja}</span>}
+        subtitle={`${m.party} · ${m.district}`}
+        score={score}
+      />
       <dl className="divide-y divide-line rounded border border-line">
         {rows
           .filter(([, v]) => v)
@@ -75,11 +66,8 @@ export default async function MemberPage({ params }: Props) {
           <span className="sr-only"> (새 탭에서 열림)</span>
         </a>
       )}
-      <section className="rounded border border-dashed border-line px-3 py-6 text-center text-sm text-muted">
-        {score
-          ? `평판등급(준비 중)은 ${score.snapshot_date} 기준 최근 28일 온라인 언급을 집계한 값입니다. 한줄평은 준비 중입니다.`
-          : "인터넷 언급량·뉴스 평판과 한줄평은 준비 중입니다."}
-      </section>
+      <PersonInsights personId={code} name={m.name} score={score} />
+      <p className="text-center text-xs text-muted">한줄평은 준비 중입니다.</p>
     </article>
   );
 }

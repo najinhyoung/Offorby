@@ -1,8 +1,16 @@
 import "server-only";
 import { BigQuery } from "@google-cloud/bigquery";
-import type { Member, President, Score } from "./types";
+import type { Grading, Keyword, Member, President, Score, ScoreDetail, SentimentBreakdown, Summary } from "./types";
 import { gradeLabelOf } from "./grade";
-import { sampleMembers, samplePresident, sampleScores } from "./sample";
+import {
+  sampleBreakdown,
+  sampleKeywords,
+  sampleMembers,
+  samplePresident,
+  sampleScoreDetail,
+  sampleScores,
+  sampleSummary,
+} from "./sample";
 
 // GCP_PROJECT / GCP_SA_KEY(서비스계정 JSON 문자열)가 없으면 로컬 개발용 가짜 데이터를 쓴다.
 const project = process.env.GCP_PROJECT;
@@ -81,25 +89,133 @@ function normalizeScore(r: ScoreRow): Score {
   };
 }
 
-async function queryScores(where = "", params: Record<string, unknown> = {}): Promise<Score[]> {
+/** 부가 정보(점수·인사이트) 조회: 실패해도 페이지를 깨뜨리지 않도록 경고만 남기고 빈 배열을 돌려준다. */
+async function queryOrEmpty<T>(what: string, sql: string, params: Record<string, unknown> = {}): Promise<T[]> {
   try {
-    const rows = await query<ScoreRow>(`${SCORES_SELECT} ${where}`, params);
-    return rows.map(normalizeScore);
+    return await query<T>(sql, params);
   } catch (e) {
-    console.warn("v_latest_scores 조회 실패(뷰 미생성 또는 권한). 점수 없이 렌더합니다.", e);
+    console.warn(`${what} 조회 실패(테이블·뷰 미생성 또는 권한). 이 정보 없이 렌더합니다.`, e);
     return [];
   }
 }
 
-/** person_id → 최신 점수(전원). 실패 시 빈 Map. */
+/** person_id → 최신 점수(전원). 실패 시 빈 Map. 목록용이라 components는 읽지 않는다. */
 export async function getLatestScores(): Promise<Map<string, Score>> {
-  const rows: Score[] = usingSampleData ? sampleScores : await queryScores();
+  const rows: Score[] = usingSampleData
+    ? sampleScores
+    : (await queryOrEmpty<ScoreRow>("v_latest_scores", SCORES_SELECT)).map(normalizeScore);
   return new Map(rows.map((s) => [s.person_id, s]));
 }
 
-/** 한 사람의 최신 점수. 없거나 조회에 실패하면 null. */
-export async function getScore(personId: string): Promise<Score | null> {
-  if (usingSampleData) return sampleScores.find((s) => s.person_id === personId) ?? null;
-  const rows = await queryScores("WHERE person_id = @id", { id: personId });
-  return rows[0] ?? null;
+/** BigQuery JSON 컬럼은 설정에 따라 문자열로도 객체로도 온다 → 객체(아니면 null). */
+function jsonObject(v: unknown): Record<string, unknown> | null {
+  let parsed = v;
+  if (typeof v === "string") {
+    try {
+      parsed = JSON.parse(v);
+    } catch {
+      return null;
+    }
+  }
+  return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+}
+
+function finite(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function stringList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((s): s is string => typeof s === "string").map((s) => s.trim()).filter(Boolean);
+}
+
+/** scores.components → 출처별 값과 등급 근거. 모양이 다르면(과거 행 등) 있는 것만 꺼낸다. */
+function parseComponents(raw: unknown): Pick<ScoreDetail, "sources" | "grading"> {
+  const c = jsonObject(raw);
+  const sources: ScoreDetail["sources"] = {};
+  for (const [source, v] of Object.entries(jsonObject(c?.sources) ?? {})) {
+    const s = jsonObject(v);
+    const net = finite(s?.net);
+    const n = finite(s?.n);
+    if (net === null || n === null) continue;
+    sources[source] = { net, n, weight: finite(s?.weight) };
+  }
+
+  const g = jsonObject(c?.grading);
+  let grading: Grading | null = null;
+  if (g?.mode === "absolute") {
+    grading = { mode: "absolute" };
+  } else if (g?.mode === "relative") {
+    const pool = finite(g.pool);
+    const rank = finite(g.rank);
+    const top_pct = finite(g.top_pct);
+    if (pool !== null && rank !== null && top_pct !== null) grading = { mode: "relative", pool, rank, top_pct };
+  }
+  return { sources, grading };
+}
+
+/** 한 사람의 최신 점수 + 산정 근거(상세 페이지용). 없거나 조회에 실패하면 null. */
+export async function getScoreDetail(personId: string): Promise<ScoreDetail | null> {
+  if (usingSampleData) return sampleScoreDetail(personId);
+  const rows = await queryOrEmpty<ScoreRow & { components: unknown }>(
+    "v_latest_scores(상세)",
+    `SELECT person_id, snapshot_date, score, grade, grade_label, n_samples, n_eff, components
+     FROM ${table("v_latest_scores")} WHERE person_id = @id LIMIT 1`,
+    { id: personId },
+  );
+  const r = rows[0];
+  return r ? { ...normalizeScore(r), ...parseComponents(r.components) } : null;
+}
+
+/** 최근 28일 함께 언급된 단어(n 내림차순, 최대 60개). 없거나 실패하면 빈 배열. */
+export async function getKeywords(personId: string): Promise<Keyword[]> {
+  if (usingSampleData) return sampleKeywords(personId);
+  const rows = await queryOrEmpty<{ word: string | null; n: unknown }>(
+    "v_keywords_28d",
+    `SELECT word, n FROM ${table("v_keywords_28d")} WHERE person_id = @id ORDER BY n DESC, word`,
+    { id: personId },
+  );
+  return rows
+    .map((r) => ({ word: (r.word ?? "").trim(), n: finite(r.n) ?? 0 }))
+    .filter((k) => k.word && k.n > 0)
+    .sort((a, b) => b.n - a.n);
+}
+
+/** 최신 AI 요약 1건. 없거나 실패하면 null. */
+export async function getSummary(personId: string): Promise<Summary | null> {
+  if (usingSampleData) return sampleSummary(personId);
+  const rows = await queryOrEmpty<{ snapshot_date: BqDate; summary: string | null; points: unknown; n_texts: unknown }>(
+    "v_latest_summaries",
+    `SELECT snapshot_date, summary, points, n_texts FROM ${table("v_latest_summaries")} WHERE person_id = @id LIMIT 1`,
+    { id: personId },
+  );
+  const r = rows[0];
+  const summary = r?.summary?.trim();
+  if (!r || !summary) return null;
+  const points = jsonObject(r.points);
+  return {
+    snapshot_date: dateString(r.snapshot_date) ?? "",
+    summary,
+    positive: stringList(points?.positive),
+    negative: stringList(points?.negative),
+    n_texts: finite(r.n_texts) ?? 0,
+  };
+}
+
+/** 최근 28일 출처별 긍정·중립·부정 건수(판정된 글이 있는 출처만). 없거나 실패하면 빈 배열. */
+export async function getSentimentBreakdown(personId: string): Promise<SentimentBreakdown[]> {
+  if (usingSampleData) return sampleBreakdown(personId);
+  const rows = await queryOrEmpty<{ source: string; n_pos: unknown; n_neu: unknown; n_neg: unknown }>(
+    "sentiment_daily",
+    `SELECT source, SUM(IFNULL(n_pos, 0)) AS n_pos, SUM(IFNULL(n_neu, 0)) AS n_neu, SUM(IFNULL(n_neg, 0)) AS n_neg
+     FROM ${table("sentiment_daily")}
+     WHERE person_id = @id AND snapshot_date >= DATE_SUB(CURRENT_DATE('Asia/Seoul'), INTERVAL 27 DAY)
+     GROUP BY source`,
+    { id: personId },
+  );
+  return rows
+    .map((r) => ({ source: r.source, n_pos: finite(r.n_pos) ?? 0, n_neu: finite(r.n_neu) ?? 0, n_neg: finite(r.n_neg) ?? 0 }))
+    .filter((r) => r.n_pos + r.n_neu + r.n_neg > 0);
 }

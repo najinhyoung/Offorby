@@ -2,7 +2,7 @@ name: daily
 
 # 매일 잡 2개(병렬):
 #  daily    — 국회의원·대통령 수집 → 스테이징 적재 → members/president MERGE(SCD2) → 변경 Issue → 사이트 재검증
-#  mentions — 발화 수집(Google News·YouTube·커뮤니티 3곳) → stg_news/mentions_daily 적재 → merge_news → 감성(Claude 배치) → sentiment_daily 적재 → 점수·등급(scores)
+#  mentions — 발화 수집(Google News·YouTube·커뮤니티 3곳) → stg_news/mentions_daily 적재 → merge_news → 단어 빈도(keywords_daily) → 감성(Claude 배치) → sentiment_daily 적재 → 점수·등급(scores) → 인물 AI 요약(summaries)
 #             원문은 pipeline/tmp/ 에만 두고 아티팩트에 올리지 않는다(CLAUDE.md 규칙 7).
 # 적재·MERGE SQL은 이 파일과 pipeline/sql/dml/*.sql을 PR로 승인한 것으로 간주한다(CLAUDE.md 절대 규칙 1).
 
@@ -156,10 +156,19 @@ jobs:
       - name: news MERGE(새 url만)
         run: python pipeline/python/apply_sql.py pipeline/sql/dml/merge_news.sql --approve
 
+      # 워드클라우드용 단어 빈도(LLM 없음). 원문은 pipeline/tmp에만 있고 여기서 나가는 것은 단어와 건수뿐
+      - name: 단어 빈도 추출·적재
+        continue-on-error: true
+        run: |
+          python pipeline/python/keywords.py
+          [ -f pipeline/out/keywords_$D.jsonl ] && python pipeline/python/load_snapshot.py pipeline/out/keywords_$D.jsonl --table keywords_daily --append --approve
+          true
+
       - name: 감성 평가(Claude 배치)
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: python pipeline/claude/sentiment.py
+        # --keep-input: 뒤의 인물 요약이 같은 입력을 쓴다. 입력은 잡 끝의 'rm -rf pipeline/tmp'가 지운다
+        run: python pipeline/claude/sentiment.py --keep-input
 
       - name: 감성 집계 적재
         run: |
@@ -176,6 +185,17 @@ jobs:
           python pipeline/python/score.py
           d=$D
           python pipeline/python/load_snapshot.py pipeline/out/scores_$d.jsonl --table scores --append --approve
+
+      # 점수 계산 뒤에 둔다: 요약이 실패하거나 오래 걸려도 점수 갱신은 끝나 있다
+      - name: 인물 AI 요약(Claude 배치)·적재
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SUMMARY_DAILY_BUDGET_KRW: "1000"
+        run: |
+          python pipeline/claude/summarize.py
+          [ -f pipeline/out/summaries_$D.jsonl ] && python pipeline/python/load_snapshot.py pipeline/out/summaries_$D.jsonl --table summaries --append --approve
+          true
 
       - name: 원문 임시 파일 제거(아티팩트 제외 보장)
         if: always()

@@ -1,4 +1,6 @@
+import Link from "next/link";
 import { MemberExplorer } from "@/components/MemberExplorer";
+import { UnverifiedMark } from "@/components/PersonHeader";
 import { ReputationBadge } from "@/components/ReputationBadge";
 import { getLatestScores, getMembers, getPresident, usingSampleData } from "@/lib/data";
 import { PRESIDENT_ID, type MemberListItem, type ScoreListItem } from "@/lib/types";
@@ -46,19 +48,10 @@ export default async function Home() {
                 <span className="text-lg font-medium text-muted">공석</span>
               ) : (
                 <span className="text-lg font-medium">
-                  {president.name}
-                  {!president.verified && (
-                    <>
-                      <span
-                        className="ml-1 text-xs text-muted"
-                        title="대통령실 누리집에서 아직 확인되지 않았습니다"
-                        aria-hidden="true"
-                      >
-                        ※
-                      </span>
-                      <span className="sr-only"> (대통령실 누리집에서 아직 확인되지 않았습니다)</span>
-                    </>
-                  )}
+                  <Link href="/president" className="hover:underline focus-visible:underline">
+                    {president.name}
+                  </Link>
+                  {!president.verified && <UnverifiedMark />}
                 </span>
               )}
               {president.start_date && <span className="block text-xs text-muted">{president.start_date} 취임</span>}

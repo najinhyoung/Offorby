@@ -1,2 +1,3 @@
 google-cloud-bigquery>=3.25
 anthropic>=2.6
+kiwipiepy>=0.21  # 한국어 형태소 분석(워드클라우드용 명사 추출, keywords.py). Java 불필요
