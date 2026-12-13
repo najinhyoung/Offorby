@@ -37,7 +37,7 @@ export function MemberExplorer({
   const [sort, setSort] = useState<Sort>("이름순");
   const [region, setRegion] = useState(ALL);
   const [party, setParty] = useState(ALL);
-  const [type, setType] = useState("지역구");
+  const [type, setType] = useState(ALL); // 처음부터 지역구·비례대표 모두 보인다
 
   // 시도는 멤버당 한 번만 계산해 둔다
   const rows = useMemo(() => members.map((m) => ({ m, region: regionOf(m.district) })), [members]);
