@@ -35,3 +35,14 @@ body {
   color: var(--foreground);
   font-family: var(--font-noto-sans), system-ui, sans-serif;
 }
+
+/* 등급 채움색(SVG): style에 --l(라이트)·--d(다크) hex를 넣어 쓴다. components/ScoreTrend.tsx */
+.grade-fill {
+  fill: var(--l);
+}
+
+@media (prefers-color-scheme: dark) {
+  .grade-fill {
+    fill: var(--d);
+  }
+}

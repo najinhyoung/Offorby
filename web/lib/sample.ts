@@ -7,6 +7,7 @@ import {
   type President,
   type Score,
   type ScoreDetail,
+  type ScorePoint,
   type SentimentBreakdown,
   type Summary,
 } from "./types";
@@ -66,9 +67,11 @@ export const sampleScores: Score[] = sampleScoreRows.map(([person_id, score, gra
 }));
 
 // 인물 인사이트 폴백(대통령 + 의원 3명). 여기 없는 인물은 출처별 값·요약·단어가 비어 "빈 상태" 문구가 보인다.
-// 출처별 [긍정, 중립, 부정, 순감성, 가중치] — 건수 합은 위 n_samples, 가중 순감성은 위 점수와 맞춰 두었다.
+// 출처별 [긍정, 중립, 부정, 순감성, 가중치, (v5) 전체 평균 순감성] — 건수 합은 위 n_samples.
+// v5 모양(prior, 글 없는 출처 n: 0, baseline_net, shrink_to)은 대통령·SAMPLE003에만 넣어 과거 행 모양과 둘 다 보이게 한다.
 type SampleInsight = {
-  sources: Record<string, [number, number, number, number, number]>;
+  sources: Record<string, [number, number, number, number, number, number?]>;
+  baseline_net?: number;
   grading: Grading | null;
   summary: Omit<Summary, "snapshot_date"> | null;
   keywords: [string, number][];
@@ -78,13 +81,14 @@ const sampleInsights: Record<string, SampleInsight> = {
   // 상대 등급(A) + 여섯 출처 모두 + 요약 양쪽 + 단어 많음
   [PRESIDENT_ID]: {
     sources: {
-      gnews: [28, 22, 10, 0.3, 0.2],
-      ytnews: [24, 14, 12, 0.25, 0.25],
-      youtube: [26, 14, 12, 0.28, 0.25],
-      dc: [13, 9, 8, 0.2, 0.1],
-      bobae: [6, 4, 2, 0.3, 0.1],
-      ruliweb: [4, 2, 2, 0.255, 0.1],
+      gnews: [28, 22, 10, 0.3, 0.2, 0.05],
+      ytnews: [24, 14, 12, 0.25, 0.25, -0.12],
+      youtube: [26, 14, 12, 0.28, 0.25, -0.08],
+      dc: [13, 9, 8, 0.2, 0.1, -0.36],
+      bobae: [6, 4, 2, 0.3, 0.1, -0.2],
+      ruliweb: [4, 2, 2, 0.255, 0.1, -0.15],
     },
+    baseline_net: -0.11,
     grading: { mode: "relative", pool: 8, rank: 1, top_pct: 0 },
     summary: {
       summary:
@@ -115,9 +119,17 @@ const sampleInsights: Record<string, SampleInsight> = {
       ["공청회", 4], ["주민", 3], ["현안", 2],
     ],
   },
-  // 상대 등급(B+) + 출처 셋(가중치 재정규화) + 요약 없음 + 단어 조금
+  // 상대 등급(B+) + 글 있는 출처 셋 + 글 없는 출처 셋(v5: 전체 평균으로 계산) + 요약 없음 + 단어 조금
   SAMPLE003: {
-    sources: { gnews: [20, 18, 12, 0.1, 0.2667], youtube: [12, 14, 14, -0.02, 0.3333], dc: [11, 10, 9, 0.05, 0.4] },
+    sources: {
+      gnews: [20, 18, 12, 0.1, 0.2, 0.05],
+      ytnews: [0, 0, 0, -0.12, 0.25, -0.12],
+      youtube: [12, 14, 14, -0.02, 0.25, -0.08],
+      dc: [11, 10, 9, 0.05, 0.1, -0.36],
+      bobae: [0, 0, 0, -0.2, 0.1, -0.2],
+      ruliweb: [0, 0, 0, -0.15, 0.1, -0.15],
+    },
+    baseline_net: -0.11,
     grading: { mode: "relative", pool: 8, rank: 2, top_pct: 12.5 },
     summary: null,
     keywords: [["국정감사", 16], ["질의", 13], ["기자회견", 10], ["성명", 8], ["지역", 6], ["토론", 4], ["방송", 3], ["인터뷰", 2]],
@@ -136,19 +148,70 @@ export function sampleScoreDetail(personId: string): ScoreDetail | null {
   if (!score) return null;
   const insight = sampleInsights[personId];
   const sources: ScoreDetail["sources"] = {};
-  for (const [source, [pos, neu, neg, net, weight]] of Object.entries(insight?.sources ?? {})) {
-    sources[source] = { net, n: pos + neu + neg, weight };
+  for (const [source, [pos, neu, neg, net, weight, prior]] of Object.entries(insight?.sources ?? {})) {
+    sources[source] = { net, n: pos + neu + neg, weight, prior: prior ?? null };
   }
-  return { ...score, sources, grading: insight?.grading ?? null };
+  const v5 = insight?.baseline_net !== undefined;
+  return {
+    ...score,
+    sources,
+    grading: insight?.grading ?? null,
+    baseline_net: insight?.baseline_net ?? null,
+    shrink_to: v5 ? "population_mean" : null,
+  };
+}
+
+// 추이 그래프 폴백. 마지막 점은 위 sampleScores와 같다. 여기 없는 인물은 빈 배열("아직 데이터 없음" 문구).
+// [일수, 흔들림 폭, 표본 부족으로 점수가 없는 날(끝에서 몇 번째)]
+const sampleHistories: Record<string, [number, number, number[]]> = {
+  [PRESIDENT_ID]: [30, 4, []],
+  SAMPLE003: [30, 6, [11, 12]], // 중간에 선이 끊기는 경우
+  SAMPLE001: [2, 1.5, []], // 점 2개뿐
+  SAMPLE002: [1, 0, []], // 점 1개뿐
+};
+
+/** 샘플용 등급 어림(실제 상대 등급은 그날 순위로 정해진다). */
+function roughGrade(score: number): number {
+  const cuts = [90, 80, 70, 60, 52, 46, 38, 28, 15];
+  const i = cuts.findIndex((c) => score >= c);
+  return i === -1 ? 10 : i + 1;
+}
+
+export function sampleScoreHistory(personId: string, days = 30): ScorePoint[] {
+  const latest = sampleScores.find((s) => s.person_id === personId);
+  const spec = sampleHistories[personId];
+  if (!latest || !spec || latest.score == null) return [];
+  const [length, swing, gaps] = spec;
+  const end = Date.parse(`${latest.snapshot_date}T00:00:00Z`);
+  const points: ScorePoint[] = [];
+  for (let back = Math.min(length, days) - 1; back >= 0; back--) {
+    const date = new Date(end - back * 86_400_000).toISOString().slice(0, 10);
+    if (back === 0) {
+      points.push({ date, score: latest.score, grade: latest.grade, grade_label: latest.grade_label, n_samples: latest.n_samples });
+    } else if (gaps.includes(back)) {
+      points.push({ date, score: null, grade: null, grade_label: null, n_samples: 4 + (back % 5) });
+    } else {
+      // 난수 없이 날짜만으로 정해지는 흔들림(빌드마다 같은 값)
+      const wobble = swing * (Math.sin(back * 0.9) + 0.5 * Math.sin(back * 0.37 + 1));
+      const score = Math.round(Math.min(100, Math.max(0, latest.score + wobble - back * 0.08 * swing)) * 10) / 10;
+      const grade = roughGrade(score);
+      points.push({
+        date,
+        score,
+        grade,
+        grade_label: gradeLabelOf(grade),
+        n_samples: Math.max(10, latest.n_samples - back * 2 + (back % 3) * 5),
+      });
+    }
+  }
+  return points;
 }
 
 export function sampleBreakdown(personId: string): SentimentBreakdown[] {
-  return Object.entries(sampleInsights[personId]?.sources ?? {}).map(([source, [n_pos, n_neu, n_neg]]) => ({
-    source,
-    n_pos,
-    n_neu,
-    n_neg,
-  }));
+  // 실제 조회(getSentimentBreakdown)처럼 판정된 글이 있는 출처만 돌려준다
+  return Object.entries(sampleInsights[personId]?.sources ?? {})
+    .map(([source, [n_pos, n_neu, n_neg]]) => ({ source, n_pos, n_neu, n_neg }))
+    .filter((r) => r.n_pos + r.n_neu + r.n_neg > 0);
 }
 
 export function sampleSummary(personId: string): Summary | null {

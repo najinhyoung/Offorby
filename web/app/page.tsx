@@ -3,13 +3,19 @@ import { KoreaMapSection } from "@/components/KoreaMapSection";
 import { MemberExplorer } from "@/components/MemberExplorer";
 import { UnverifiedMark } from "@/components/PersonHeader";
 import { ReputationBadge } from "@/components/ReputationBadge";
-import { getLatestScores, getMembers, getPresident, usingSampleData } from "@/lib/data";
+import { ScoreTrend } from "@/components/ScoreTrend";
+import { getLatestScores, getMembers, getPresident, getScoreHistory, usingSampleData } from "@/lib/data";
 import { PRESIDENT_ID, type MemberListItem, type ScoreListItem } from "@/lib/types";
 
 export const revalidate = 86400; // 파이프라인이 /api/revalidate로 매일 갱신, 이건 안전망
 
 export default async function Home() {
-  const [president, members, scores] = await Promise.all([getPresident(), getMembers(), getLatestScores()]);
+  const [president, members, scores, presidentHistory] = await Promise.all([
+    getPresident(),
+    getMembers(),
+    getLatestScores(),
+    getScoreHistory(PRESIDENT_ID),
+  ]);
 
   // 클라이언트 컴포넌트로 직렬화되는 값은 목록이 실제로 쓰는 필드만 남긴다(연락처 등 제외). Map도 넘길 수 없어 객체로 바꾼다.
   const listItems: MemberListItem[] = members.map(({ member_code, name, party, district, election_type }) => ({
@@ -43,21 +49,24 @@ export default async function Home() {
             대통령 자동 수집은 준비 중입니다.
           </p>
         ) : (
-          <div className="flex items-start justify-between gap-3 rounded border border-line bg-card px-4 py-4">
-            <span className="min-w-0">
-              {president.name === null ? (
-                <span className="text-lg font-medium text-muted">공석</span>
-              ) : (
-                <span className="text-lg font-medium">
-                  <Link href="/president" className="hover:underline focus-visible:underline">
-                    {president.name}
-                  </Link>
-                  {!president.verified && <UnverifiedMark />}
-                </span>
-              )}
-              {president.start_date && <span className="block text-xs text-muted">{president.start_date} 취임</span>}
-            </span>
-            {president.name !== null && <ReputationBadge score={scores.get(PRESIDENT_ID)} />}
+          <div className="space-y-3 rounded border border-line bg-card px-4 py-4 [--trend-surface:var(--card)]">
+            <div className="flex items-start justify-between gap-3">
+              <span className="min-w-0">
+                {president.name === null ? (
+                  <span className="text-lg font-medium text-muted">공석</span>
+                ) : (
+                  <span className="text-lg font-medium">
+                    <Link href="/president" className="hover:underline focus-visible:underline">
+                      {president.name}
+                    </Link>
+                    {!president.verified && <UnverifiedMark />}
+                  </span>
+                )}
+                {president.start_date && <span className="block text-xs text-muted">{president.start_date} 취임</span>}
+              </span>
+              {president.name !== null && <ReputationBadge score={scores.get(PRESIDENT_ID)} />}
+            </div>
+            {president.name !== null && <ScoreTrend points={presidentHistory} size="compact" title="최근 30일" />}
           </div>
         )}
       </section>

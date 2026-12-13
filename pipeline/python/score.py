@@ -1,10 +1,12 @@
 """sentiment_daily(최근 28일)로 인물별 100점 점수·10단계 등급을 계산해 일일 스냅샷(jsonl)으로 저장한다. 계약: docs/stage3_spec.md
 
-방법(v4, 공개 설명은 docs/methodology.md):
-  소스별 순감성 NET_s = clamp( Σ_d w_d·(n_pos−n_neg)·f_d / (Σ_d w_d·n_d + PRIOR_K), −1, 1 )
+방법(v5, 공개 설명은 docs/methodology.md):
+  소스별 순감성 NET_s = clamp( (Σ_d w_d·(n_pos−n_neg)·f_d + PRIOR_K·μ_s) / (Σ_d w_d·n_d + PRIOR_K), −1, 1 )
+    μ_s = 그 소스의 전체 평균 순감성(대상 전원의 분자 합 ÷ 분모 합). 글이 없는 소스는 NET_s = μ_s.
     n_d = n_pos+n_neu+n_neg(대상 관련 건), f_d = clamp(intensity_avg,1,3)/2(강도), w_d = 0.5^((D−d)/HALF_LIFE)
-    PRIOR_K가 분모에 더해져 표본이 적을수록 0(=50점)으로 수축.
-  net = 소스 가중 평균(글이 있는 소스만, 가중치 재정규화) → score = 50 + 50·net
+    표본이 적을수록 전체 평균 쪽으로 수축한다(v4까지는 0 = 50점으로 수축해, 글이 적은 사람이 평균보다 높게 나왔다).
+  net = 소스 가중 평균(그날 전체에 글이 있는 소스 전부. 본인 글이 없는 소스는 전체 평균으로 들어간다)
+  score = clamp(50 + 50·(net − 기준점), 0, 100), 기준점 = 전체 평균인 사람의 net(Σ 가중치·μ_s) → 50점 = 그날 전체 평균
   소스 가중치(v4): 묶음별 몫(뉴스 제목 0.2 · 뉴스 영상 댓글 0.25 · 유튜브 댓글 0.25 · 커뮤니티 0.3)을
     그 묶음 안에서 글이 있는 소스끼리 똑같이 나눈다(커뮤니티 = dc·bobae·ruliweb).
   등급(v3): score ≥ 90/80/70 → S/AAA/AA(절대). score < 70인 사람들은 점수 순위 비율로
@@ -26,7 +28,7 @@ from collections import defaultdict
 
 from google.cloud import bigquery
 
-METHOD_VERSION = "v4"  # v2: 글자 등급·ytnews / v3: S·AAA·AA 절대, A~F 상대 / v4(2026-11-29): 뉴스 제목 0.4→0.2, 커뮤니티 묶음
+METHOD_VERSION = "v5"  # v3: S·AAA·AA 절대, A~F 상대 / v4: 뉴스 제목 0.2, 커뮤니티 묶음 / v5(2026-12-13): 전체 평균 쪽으로 수축
 WINDOW_DAYS = 28
 HALF_LIFE_DAYS = 14
 PRIOR_K = 20
@@ -113,8 +115,8 @@ def fetch(client: bigquery.Client, project: str, dataset: str, day: dt.date) -> 
     return targets, rows
 
 
-def score_person(rows: list[dict], day: dt.date) -> dict:
-    """한 인물의 sentiment_daily 행들 → {score, grade(None), grade_label(None), n_samples, n_eff, components}."""
+def accumulate(rows: list[dict], day: dt.date) -> dict[str, dict]:
+    """한 인물의 sentiment_daily 행들 → 소스별 {num: 가중 순감성 합, n_eff: 가중 건수, n: 건수}."""
     acc: dict[str, dict] = defaultdict(lambda: {"num": 0.0, "n_eff": 0.0, "n": 0})
     for r in rows:
         n = (r["n_pos"] or 0) + (r["n_neu"] or 0) + (r["n_neg"] or 0)
@@ -127,16 +129,39 @@ def score_person(rows: list[dict], day: dt.date) -> dict:
         a["num"] += w * ((r["n_pos"] or 0) - (r["n_neg"] or 0)) * f
         a["n_eff"] += w * n
         a["n"] += n
+    return dict(acc)
 
+
+def population_priors(accs: list[dict[str, dict]]) -> dict[str, float]:
+    """소스별 전체 평균 순감성 μ_s = (전원의 분자 합) ÷ (전원의 가중 건수 합). 글이 많은 사람이 더 많이 반영된다."""
+    num: dict[str, float] = defaultdict(float)
+    den: dict[str, float] = defaultdict(float)
+    for acc in accs:
+        for s, a in acc.items():
+            num[s] += a["num"]
+            den[s] += a["n_eff"]
+    return {s: clamp(num[s] / den[s], -1, 1) for s in den if den[s] > 0}
+
+
+def score_person(rows: list[dict], day: dt.date, priors: dict[str, float] | None = None) -> dict:
+    """한 인물의 sentiment_daily 행들 → {score, grade(None), grade_label(None), n_samples, n_eff, components}.
+    priors(소스별 전체 평균)를 주면 그 소스 전부를 쓰고 평균 쪽으로 수축한다. 안 주면 본인 소스만, 0 쪽으로 수축(v4 방식)."""
+    acc = accumulate(rows, day)
+    use_prior = priors is not None
+    names = sorted(set(priors) | set(acc)) if use_prior else sorted(acc)
     sources = {}
-    for s, a in acc.items():
-        if a["n_eff"] <= 0:
+    for s in names:
+        a = acc.get(s, {"num": 0.0, "n_eff": 0.0, "n": 0})
+        if not use_prior and a["n_eff"] <= 0:
             continue
+        mu = priors.get(s, 0.0) if use_prior else 0.0
         sources[s] = {
-            "net": round(clamp(a["num"] / (a["n_eff"] + PRIOR_K), -1, 1), 4),
+            "net": round(clamp((a["num"] + PRIOR_K * mu) / (a["n_eff"] + PRIOR_K), -1, 1), 4),
             "n_eff": round(a["n_eff"], 2),
             "n": a["n"],
         }
+        if use_prior:
+            sources[s]["prior"] = round(mu, 4)
     for s, w in source_weights(set(sources)).items():
         sources[s]["weight"] = round(w, 4)
     n_samples = sum(v["n"] for v in sources.values())
@@ -145,14 +170,33 @@ def score_person(rows: list[dict], day: dt.date) -> dict:
     components = {
         "sources": sources,
         "window_days": WINDOW_DAYS, "half_life_days": HALF_LIFE_DAYS, "prior_k": PRIOR_K, "min_samples": MIN_SAMPLES,
+        "shrink_to": "population_mean" if use_prior else "zero",
     }
     if n_samples < MIN_SAMPLES or wsum <= 0:
         return {"score": None, "grade": None, "grade_label": None, "n_samples": n_samples, "n_eff": n_eff, "components": components}
     net = sum(v["weight"] * v["net"] for v in sources.values()) / wsum
-    score = round(50 + 50 * net, 1)
+    # 기준점: 전체 평균인 사람(모든 소스가 μ_s)이 50점이 되게 한다. priors가 없으면(v4 방식) 기준점 0 = 모두 중립이 50점.
+    baseline = sum(v["weight"] * v.get("prior", 0.0) for v in sources.values()) / wsum
+    components["baseline_net"] = round(baseline, 4)
+    score = round(clamp(50 + 50 * (net - baseline), 0, 100), 1)
     # 등급은 전원 점수가 나온 뒤 assign_grades()가 채운다(상대 등급은 다른 사람 점수가 필요)
     return {"score": score, "grade": None, "grade_label": None, "n_samples": n_samples, "n_eff": n_eff,
             "components": components}
+
+
+def score_all(targets: list[dict], rows: list[dict], day: dt.date) -> list[dict]:
+    """대상 전원의 출력 행(점수·등급 포함). 전체 평균을 먼저 구한 뒤 인물별로 계산한다."""
+    by_person: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        by_person[r["person_id"]].append(r)
+    known = {t["person_id"] for t in targets}
+    priors = population_priors([accumulate(by_person[p], day) for p in by_person if p in known])
+    out_rows = []
+    for t in targets:
+        res = score_person(by_person.get(t["person_id"], []), day, priors)
+        out_rows.append({"snapshot_date": day.isoformat(), "person_id": t["person_id"], **res, "method_version": METHOD_VERSION})
+    assign_grades(out_rows)
+    return out_rows
 
 
 def main() -> None:
@@ -171,17 +215,10 @@ def main() -> None:
 
     client = bigquery.Client(project=project, location=location)
     targets, rows = fetch(client, project, dataset, day)
-    by_person: dict[str, list[dict]] = defaultdict(list)
-    for r in rows:
-        by_person[r["person_id"]].append(r)
     print(f"{day}: 대상 {len(targets)}명, 창 {WINDOW_DAYS}일 안 sentiment_daily {len(rows)}행 "
           f"(반감기 {HALF_LIFE_DAYS}일, 수축 k={PRIOR_K}, 최소 표본 {MIN_SAMPLES})")
 
-    out_rows = []
-    for t in targets:
-        res = score_person(by_person.get(t["person_id"], []), day)
-        out_rows.append({"snapshot_date": day.isoformat(), "person_id": t["person_id"], **res, "method_version": METHOD_VERSION})
-    assign_grades(out_rows)
+    out_rows = score_all(targets, rows, day)
     scored = [(r["score"], r["grade"], r["n_samples"], t["name"], t["role"], r["components"]["sources"])
               for t, r in zip(targets, out_rows) if r["score"] is not None]
 
@@ -197,7 +234,7 @@ def main() -> None:
 
     def show(rows_: list) -> None:
         for score, grade, n, name, role, src in rows_:
-            parts = " ".join(f"{s}:{v['net']:+.2f}({v['n']})" for s, v in sorted(src.items()))
+            parts = " ".join(f"{s}:{v['net']:+.2f}({v['n']})" for s, v in sorted(src.items()) if v["n"])
             print(f"  {GRADE_LABELS[grade]:>3} {score:5.1f}  {name}({role}) 표본 {n:3d} | {parts}")
     if scored:
         print(f"상위 {min(args.top, len(scored))}명:"); show(scored[:args.top])

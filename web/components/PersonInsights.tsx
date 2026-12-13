@@ -52,6 +52,8 @@ type SourceRow = {
   n: number;
   weight: number | null;
   net: number | null;
+  prior: number | null; // v5: 그 출처의 전체 평균 순감성(비교값)
+  empty: boolean; // v5: 본인 글이 없어 전체 평균으로 계산된 출처(n: 0, 28일 건수도 없음)
 };
 
 /** 출처별 행: 건수는 sentiment_daily 합계, 비중·순감성은 점수 components. 한쪽에만 있는 출처도 보여준다. */
@@ -67,6 +69,8 @@ function sourceRows(score: ScoreDetail | null, breakdown: SentimentBreakdown[]):
       n: c ? c.n_pos + c.n_neu + c.n_neg : (s?.n ?? 0),
       weight: s?.weight ?? null,
       net: s?.net ?? null,
+      prior: s?.prior ?? null,
+      empty: c === null && s?.n === 0,
     };
   });
 }
@@ -96,6 +100,7 @@ function SourceBreakdown({ rows, showWeights }: { rows: SourceRow[]; showWeights
                     {r.weight !== null && <>반영 비중 {Math.round(r.weight * 100)}%</>}
                     {r.weight !== null && r.net !== null && " · "}
                     {r.net !== null && <>순감성 {signed(r.net)}</>}
+                    {r.net !== null && r.prior !== null && <> (전체 평균 {signed(r.prior)})</>}
                   </span>
                 )}
               </div>
@@ -131,7 +136,11 @@ function SourceBreakdown({ rows, showWeights }: { rows: SourceRow[]; showWeights
 }
 
 function WhyGrade({ score, breakdown }: { score: ScoreDetail | null; breakdown: SentimentBreakdown[] }) {
-  const rows = sourceRows(score, breakdown);
+  const all = sourceRows(score, breakdown);
+  const rows = all.filter((r) => !r.empty);
+  // 글이 없는 출처는 막대 없이 한 문장으로 접는다(목록이 짧아진다)
+  const empties = all.filter((r) => r.empty);
+  const shrinksToMean = score?.shrink_to === "population_mean"; // 점수 방식 v5. 과거 행에는 없다
   const sentence = score ? gradeSentence(score) : null;
   const judged = score?.n_samples ?? rows.reduce((sum, r) => sum + r.n, 0);
 
@@ -157,10 +166,23 @@ function WhyGrade({ score, breakdown }: { score: ScoreDetail | null; breakdown: 
 
         {rows.length > 0 && <SourceBreakdown rows={rows} showWeights={sentence !== null} />}
 
+        {sentence !== null && empties.length > 0 && (
+          <p className="text-sm text-muted">
+            글이 없는 출처 {empties.length}곳은 전체 평균으로 계산했습니다(
+            {empties
+              .map((r) => `${sourceLabel(r.source)}${r.weight !== null ? ` 비중 ${Math.round(r.weight * 100)}%` : ""}`)
+              .join(", ")}
+            ).
+          </p>
+        )}
+
         <p className="text-xs text-muted">
           {sentence !== null &&
             rows.length > 0 &&
-            "순감성은 −1(모두 부정)부터 +1(모두 긍정)까지이며, 글이 적으면 0 쪽으로 당겨집니다. 건수는 오늘 기준 최근 28일 합계라 점수 기준일의 표본 수와 조금 다를 수 있습니다. "}
+            (shrinksToMean
+              ? "순감성은 −1(모두 부정)부터 +1(모두 긍정)까지입니다. 글이 적으면 그 출처의 전체 평균 쪽으로 당겨지고, 점수 50점은 그날 전체 평균에 해당합니다. "
+              : "순감성은 −1(모두 부정)부터 +1(모두 긍정)까지이며, 글이 적으면 0 쪽으로 당겨집니다. ") +
+              "건수는 오늘 기준 최근 28일 합계라 점수 기준일의 표본 수와 조금 다를 수 있습니다. "}
           <Link href="/methodology" className="text-accent hover:underline focus-visible:underline">
             산정 방법
           </Link>

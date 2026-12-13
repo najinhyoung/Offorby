@@ -33,8 +33,20 @@ export type Score = {
 /** 목록 정렬·배지에 필요한 점수 필드만. */
 export type ScoreListItem = Pick<Score, "score" | "grade" | "grade_label" | "n_samples">;
 
-/** components.sources[source]. weight는 그 인물에게 실제 적용된 가중치(0~1), 과거 행에는 없을 수 있다. */
-export type SourceScore = { net: number; n: number; weight: number | null };
+/** scores 1행(추이 그래프용). 날짜 오름차순으로 쓴다. 표본 부족인 날은 score·grade·grade_label이 null. */
+export type ScorePoint = {
+  date: string; // YYYY-MM-DD
+  score: number | null;
+  grade: number | null;
+  grade_label: string | null;
+  n_samples: number;
+};
+
+/**
+ * components.sources[source]. weight는 그 인물에게 실제 적용된 가중치(0~1), 과거 행에는 없을 수 있다.
+ * v5부터: prior = 그 출처의 전체 평균 순감성. 본인 글이 없는 출처도 n: 0(net = prior)으로 들어온다.
+ */
+export type SourceScore = { net: number; n: number; weight: number | null; prior?: number | null };
 
 /** components.grading. 절대(S·AAA·AA) 또는 상대(70점 미만 pool명 중 rank위, 자기보다 높은 사람 비율 top_pct%). */
 export type Grading = { mode: "absolute" } | { mode: "relative"; pool: number; rank: number; top_pct: number };
@@ -43,6 +55,8 @@ export type Grading = { mode: "absolute" } | { mode: "relative"; pool: number; r
 export type ScoreDetail = Score & {
   sources: Record<string, SourceScore>;
   grading: Grading | null; // v3 이전 행·데이터 부족이면 null
+  baseline_net?: number | null; // v5: 그날 전체 평균 순감성(= 50점). 과거 행에는 없다
+  shrink_to?: string | null; // v5: "population_mean"(글이 적으면 전체 평균 쪽으로 당김). 과거 행에는 없다
 };
 
 /** v_keywords_28d 1행(화면에 쓰는 필드만). */

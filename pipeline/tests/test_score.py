@@ -94,3 +94,45 @@ def test_community_share_is_split_among_present_sites():
 
 def test_group_shares_sum_to_one():
     assert abs(sum(share for share, _ in score.SOURCE_GROUPS.values()) - 1.0) < 1e-9
+
+
+# ---------- v5: 전체 평균 쪽으로 수축, 50점 = 전체 평균 ----------
+def _targets(*ids: str) -> list[dict]:
+    return [{"person_id": i, "name": i, "role": "국회의원"} for i in ids]
+
+
+def _prow(pid: str, source: str, pos: int, neu: int, neg: int) -> dict:
+    return {"person_id": pid, **_row(source, pos, neu, neg)}
+
+
+def test_population_prior_is_pooled_ratio():
+    accs = [score.accumulate([_row("youtube", 0, 0, 30)], DAY), score.accumulate([_row("youtube", 10, 0, 0)], DAY)]
+    assert score.population_priors(accs) == {"youtube": pytest.approx((10 - 30) / 40)}
+
+
+def test_few_samples_no_longer_beat_the_average():
+    # 대부분은 댓글이 부정적(-0.5), 한 명은 글이 10건뿐이고 전부 중립
+    rows = [_prow(f"M{i}", "youtube", 50, 0, 150) for i in range(10)] + [_prow("QUIET", "youtube", 0, 10, 0)]
+    out = {r["person_id"]: r for r in score.score_all(_targets(*[f"M{i}" for i in range(10)], "QUIET"), rows, DAY)}
+    typical, quiet = out["M0"]["score"], out["QUIET"]["score"]
+    assert 49 <= typical <= 51                    # 전체 평균인 사람이 50점
+    assert typical < quiet < typical + 10        # 중립 10건만으로는 평균에서 조금만 올라간다(v4였다면 50 대 25로 크게 벌어짐)
+    assert out["QUIET"]["components"]["shrink_to"] == "population_mean"
+
+
+def test_missing_source_is_filled_with_population_mean():
+    rows = ([_prow(f"M{i}", "gnews", 5, 40, 5) for i in range(5)] + [_prow(f"M{i}", "youtube", 20, 0, 80) for i in range(5)]
+            + [_prow("NEWSONLY", "gnews", 5, 40, 5)])
+    out = {r["person_id"]: r for r in score.score_all(_targets(*[f"M{i}" for i in range(5)], "NEWSONLY"), rows, DAY)}
+    src = out["NEWSONLY"]["components"]["sources"]
+    assert src["youtube"]["n"] == 0 and src["youtube"]["net"] == src["youtube"]["prior"] < 0
+    # 뉴스만 있는 사람이 댓글까지 있는 평균적인 사람보다 유리해지지 않는다
+    assert abs(out["NEWSONLY"]["score"] - out["M0"]["score"]) < 3
+
+
+def test_score_all_emits_everyone_and_grades():
+    rows = [_prow("A", "gnews", 30, 0, 0), _prow("B", "gnews", 0, 0, 30)]
+    out = score.score_all(_targets("A", "B", "NODATA"), rows, DAY)
+    assert [r["person_id"] for r in out] == ["A", "B", "NODATA"]
+    assert out[0]["score"] > 50 > out[1]["score"] and out[2]["score"] is None
+    assert out[0]["grade"] < out[1]["grade"] and all(r["method_version"] == score.METHOD_VERSION for r in out)

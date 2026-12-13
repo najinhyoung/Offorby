@@ -23,11 +23,14 @@ export function gradeTone(grade: number): string {
   return GRADE_TONES[Math.min(10, Math.max(1, Math.round(grade))) - 1];
 }
 
-const PILL = "inline-flex shrink-0 items-center rounded border px-2 py-0.5 text-xs";
+// 등급 칩은 글자 길이(S ~ AAA)와 무관하게 같은 크기: 가장 긴 "AAA" 기준 고정 폭 + 가운데 정렬.
+const CHIP = "inline-flex h-6 w-11 shrink-0 items-center justify-center rounded border text-xs tabular-nums";
+// 등급이 없을 때(데이터 부족): 같은 크기의 점선 회색 칩.
+const EMPTY_CHIP = `${CHIP} border-dashed border-line text-muted`;
 
-/** 색 배지 하나(글자 등급만). /methodology 등급 표에서도 쓴다. */
+/** 색 칩 하나(글자 등급만, 고정 폭). /methodology 등급 표에서도 쓴다. */
 export function GradeChip({ grade, children }: { grade: number; children: React.ReactNode }) {
-  return <span className={`${PILL} font-bold ${gradeTone(grade)}`}>{children}</span>;
+  return <span className={`${CHIP} font-bold ${gradeTone(grade)}`}>{children}</span>;
 }
 
 const LABEL = "평판등급(준비 중)";
@@ -42,32 +45,52 @@ function graded(score: BadgeScore | null | undefined): { grade: number; label: s
   return label === null ? null : { grade: score.grade, label, points: score.score };
 }
 
-/** 최신 점수가 있으면 "B+ · 점수 xx.x · 표본 n건", 없으면 "데이터 부족 (표본 n건)". compact는 목록 카드용(글자 등급만). */
+/**
+ * 최신 점수가 있으면 [B+] 점수 xx.x · 표본 n건, 없으면 [–] 데이터 부족 (표본 n건).
+ * 색 박스에는 등급 글자만 넣고(고정 폭) 점수·표본은 옆에 일반 글자로 둔다 — 박스 크기가 등급과 무관하게 같다.
+ * compact는 목록 카드용: 칩만(등급이 없으면 같은 높이의 "데이터 부족" 문구).
+ */
 export function ReputationBadge({ score, compact = false }: { score: BadgeScore | null | undefined; compact?: boolean }) {
   const g = graded(score);
 
-  const valueText = g
-    ? `${g.label} · 점수 ${g.points.toFixed(1)} · 표본 ${score?.n_samples ?? 0}건`
+  // 칩 옆(또는 칩 대신)에 적는 문구
+  const detail = g
+    ? `점수 ${g.points.toFixed(1)} · 표본 ${score?.n_samples ?? 0}건`
     : score
       ? `데이터 부족 (표본 ${score.n_samples}건)`
       : "데이터 부족";
+  const title = `${LABEL}: ${g ? `${g.label} · ` : ""}${detail}${score?.snapshot_date ? ` (${score.snapshot_date} 기준)` : ""}`;
 
-  const pill = (
-    <span
-      className={`${PILL} ${g ? `font-bold ${gradeTone(g.grade)}` : "border-dashed border-line text-muted"}`}
-      title={`${LABEL}: ${valueText}${score?.snapshot_date ? ` (${score.snapshot_date} 기준)` : ""}`}
-      aria-label={`${LABEL} ${valueText}`}
-    >
-      {compact && g ? g.label : valueText}
-    </span>
-  );
-
-  if (compact) return pill;
+  if (compact) {
+    return g ? (
+      <span className={`${CHIP} font-bold ${gradeTone(g.grade)}`} title={title}>
+        <span className="sr-only">{LABEL} </span>
+        {g.label}
+      </span>
+    ) : (
+      <span
+        className="inline-flex h-6 shrink-0 items-center rounded border border-dashed border-line px-2 text-xs tabular-nums text-muted"
+        title={title}
+      >
+        <span className="sr-only">{LABEL} </span>
+        {detail}
+      </span>
+    );
+  }
 
   return (
     <div className="flex shrink-0 flex-col items-end gap-1 text-right">
       <span className="text-xs text-muted">{LABEL}</span>
-      {pill}
+      <span className="inline-flex items-center gap-2" title={title}>
+        {g ? (
+          <GradeChip grade={g.grade}>{g.label}</GradeChip>
+        ) : (
+          <span className={EMPTY_CHIP} aria-hidden="true">
+            –
+          </span>
+        )}
+        <span className={`text-xs tabular-nums ${g ? "" : "text-muted"}`}>{detail}</span>
+      </span>
       <Link
         href="/methodology"
         className="text-xs text-accent hover:underline focus-visible:underline"

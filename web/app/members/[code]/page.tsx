@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { PersonHeader } from "@/components/PersonHeader";
 import { PersonInsights } from "@/components/PersonInsights";
-import { getMember, getScoreDetail } from "@/lib/data";
+import { ScoreTrend } from "@/components/ScoreTrend";
+import { getMember, getScoreDetail, getScoreHistory } from "@/lib/data";
 
 export const revalidate = 86400;
 
@@ -29,7 +30,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function MemberPage({ params }: Props) {
   const { code } = await params;
-  const [m, score] = await Promise.all([loadMember(code), getScoreDetail(code)]);
+  const [m, score, history] = await Promise.all([loadMember(code), getScoreDetail(code), getScoreHistory(code)]);
   if (!m) notFound();
 
   const rows: [string, string | null][] = [
@@ -66,6 +67,12 @@ export default async function MemberPage({ params }: Props) {
           <span className="sr-only"> (새 탭에서 열림)</span>
         </a>
       )}
+      <section aria-labelledby="trend-heading" className="space-y-3">
+        <h2 id="trend-heading" className="text-lg font-bold">
+          최근 30일 추이
+        </h2>
+        <ScoreTrend points={history} />
+      </section>
       <PersonInsights personId={code} name={m.name} score={score} />
       <p className="text-center text-xs text-muted">한줄평은 준비 중입니다.</p>
     </article>

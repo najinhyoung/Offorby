@@ -1,6 +1,16 @@
 import "server-only";
 import { BigQuery } from "@google-cloud/bigquery";
-import type { Grading, Keyword, Member, President, Score, ScoreDetail, SentimentBreakdown, Summary } from "./types";
+import type {
+  Grading,
+  Keyword,
+  Member,
+  President,
+  Score,
+  ScoreDetail,
+  ScorePoint,
+  SentimentBreakdown,
+  Summary,
+} from "./types";
 import { gradeLabelOf } from "./grade";
 import {
   sampleBreakdown,
@@ -8,6 +18,7 @@ import {
   sampleMembers,
   samplePresident,
   sampleScoreDetail,
+  sampleScoreHistory,
   sampleScores,
   sampleSummary,
 } from "./sample";
@@ -132,7 +143,7 @@ function stringList(v: unknown): string[] {
 }
 
 /** scores.components → 출처별 값과 등급 근거. 모양이 다르면(과거 행 등) 있는 것만 꺼낸다. */
-function parseComponents(raw: unknown): Pick<ScoreDetail, "sources" | "grading"> {
+function parseComponents(raw: unknown): Pick<ScoreDetail, "sources" | "grading" | "baseline_net" | "shrink_to"> {
   const c = jsonObject(raw);
   const sources: ScoreDetail["sources"] = {};
   for (const [source, v] of Object.entries(jsonObject(c?.sources) ?? {})) {
@@ -140,7 +151,7 @@ function parseComponents(raw: unknown): Pick<ScoreDetail, "sources" | "grading">
     const net = finite(s?.net);
     const n = finite(s?.n);
     if (net === null || n === null) continue;
-    sources[source] = { net, n, weight: finite(s?.weight) };
+    sources[source] = { net, n, weight: finite(s?.weight), prior: finite(s?.prior) };
   }
 
   const g = jsonObject(c?.grading);
@@ -153,7 +164,53 @@ function parseComponents(raw: unknown): Pick<ScoreDetail, "sources" | "grading">
     const top_pct = finite(g.top_pct);
     if (pool !== null && rank !== null && top_pct !== null) grading = { mode: "relative", pool, rank, top_pct };
   }
-  return { sources, grading };
+  return {
+    sources,
+    grading,
+    baseline_net: finite(c?.baseline_net),
+    shrink_to: typeof c?.shrink_to === "string" ? c.shrink_to : null,
+  };
+}
+
+/**
+ * 최근 days일의 점수 추이(날짜 오름차순). 계산 방식이 바뀐 적이 있어 그 인물의 가장 최근 행과 같은
+ * method_version인 행만 쓴다. 없거나 조회에 실패하면 빈 배열.
+ */
+export async function getScoreHistory(personId: string, days = 30): Promise<ScorePoint[]> {
+  const span = Math.min(365, Math.max(1, Math.trunc(days) || 30));
+  if (usingSampleData) return sampleScoreHistory(personId, span);
+  const rows = await queryOrEmpty<{
+    snapshot_date: BqDate;
+    score: unknown;
+    grade: unknown;
+    grade_label: string | null;
+    n_samples: unknown;
+  }>(
+    "scores(추이)",
+    `SELECT snapshot_date, score, grade, grade_label, n_samples
+     FROM ${table("scores")}
+     WHERE person_id = @id
+       AND snapshot_date >= DATE_SUB(CURRENT_DATE('Asia/Seoul'), INTERVAL @back DAY)
+       AND method_version = (
+         SELECT method_version FROM ${table("scores")} WHERE person_id = @id ORDER BY snapshot_date DESC LIMIT 1
+       )
+     ORDER BY snapshot_date`,
+    { id: personId, back: span - 1 },
+  );
+  const points: ScorePoint[] = [];
+  for (const r of rows) {
+    const date = dateString(r.snapshot_date);
+    if (!date) continue;
+    const grade = finite(r.grade);
+    points.push({
+      date,
+      score: finite(r.score),
+      grade,
+      grade_label: r.grade_label ?? gradeLabelOf(grade),
+      n_samples: finite(r.n_samples) ?? 0,
+    });
+  }
+  return points;
 }
 
 /** 한 사람의 최신 점수 + 산정 근거(상세 페이지용). 없거나 조회에 실패하면 null. */
